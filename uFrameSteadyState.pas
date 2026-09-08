@@ -265,7 +265,6 @@ type
 
     { Observables selector }
     procedure CreateObservableSelector;
-    procedure ApplyObservableSelection;
     procedure PopulateObservableLists;
     procedure ClearObservableLists;
     function  ActiveObservableList: TListBox;
@@ -1570,7 +1569,7 @@ begin
       builds the selection from the list — so what the user sees checked is
       always what gets reported, whether the file chose it or they did.
       Applying it from the command as well would let the two disagree the
-      moment the user touched a checkbox. See ApplyObservableSelection. }
+      moment the user touched a checkbox. See PopulateObservables. }
 
     { Report once per experiment. Anything the block asked for and did not
       get has to reach the user — a steady state solved without the
@@ -1588,33 +1587,6 @@ begin
 end;
 
 { -- compute / populate --------------------------------------------------- }
-
-{ Put the checklist into RoadRunner's steady-state selection list, which is
-  what computeSteadyStateValues then reports. An empty selection is left
-  alone rather than sent: RoadRunner would reject it, and "nothing ticked"
-  is better answered by an empty grid than by a failed solve. }
-procedure TFrameSteadyState.ApplyObservableSelection;
-var
-  Sel:   TStringList;
-  Names: TArray<string>;
-  N:     string;
-begin
-  if (FContext = nil) or (not FContext.Session.IsLoaded) then Exit;
-
-  Names := SelectedObservables;
-  if Length(Names) = 0 then Exit;
-
-  Sel := TStringList.Create;
-  try
-    Sel.CaseSensitive := True;
-    for N in Names do
-      if Sel.IndexOf(N) < 0 then
-        Sel.Add(N);
-    FContext.Session.RoadRunner.setSteadyStateSelectionListEx(Sel);
-  finally
-    Sel.Free;
-  end;
-end;
 
 function TFrameSteadyState.EnsureSteadyState: Boolean;
 begin
@@ -1639,11 +1611,32 @@ begin
     click that asks for a result, not when it was selected. }
   ApplyMetadataToEngine;
 
-  { What to report, from the checklist. After ApplyMetadataToEngine, which
-    may have changed solver settings but no longer touches the selection. }
-  ApplyObservableSelection;
-
   try
+    { Reset before solving, or a model with conserved cycles gives a wrong
+      answer once a simulation has been run.
+
+      A simulation moves every species in the cycle. The steady-state solve
+      then re-initialises only the INDEPENDENT species, taking their values
+      from init[], and leaves the dependent ones wherever the simulation left
+      them. The conserved total is therefore assembled from a mixture of fresh
+      initial values and stale simulated ones, and the mass it is constrained
+      to drifts — so the solver returns a steady state of a different system
+      from the one on screen. Resetting restores them all together, which keeps
+      the total consistent.
+
+      This is a WORKAROUND for a libRoadRunner bug, not how it ought to work —
+      the solve should re-initialise the whole cycle itself. When that is fixed
+      upstream this line can go. Little is given up meanwhile: the solver
+      pre-simulates before solving, and the pre-simulation moves the whole cycle
+      consistently, so starting from the initial state costs nothing.
+
+      Safe to do here, and the ordering is deliberate: plain reset restores
+      floating species only, so slider-set parameters and boundary species are
+      untouched, and a metadata 'set:' on a species survives because
+      uMetaSetValues writes it through init() as well as the plain selector —
+      which is exactly the case that rule exists for. resetAll would undo all
+      of those and must not be used. }
+    FContext.Session.RoadRunner.reset;
     FContext.Session.RoadRunner.steadyState;
   except
     on E: Exception do
@@ -1688,15 +1681,25 @@ begin
     RefetchScalingDependent;
 end;
 
+{ Reports the first reaction whose steady-state flux is indistinguishable from
+  zero. Advisory only -- see RecomputeAll, which warns but still computes.
+
+  getReactionRates is fetched once rather than per iteration, and the ids go
+  through the ReactionIds helper: getReactionIds hands back a TStringList the
+  caller owns, and indexing it directly leaked one list per call. }
 function TFrameSteadyState.AnyFluxesZero (ZeroFluxThreshold : Double; out FluxId : String) : Boolean;
-var i : Integer;
-    nReactions : Integer;
+var i     : Integer;
+    Rates : TArray<Double>;
+    Ids   : TArray<string>;
 begin
-  nReactions := FContext.Session.RoadRunner.getNumberOfReactions;
-  for i := 0 to nReactions - 1 do
-      if abs (FContext.Session.RoadRunner.getReactionRates[i]) < ZeroFluxThreshold then
+  FluxId := '';
+  Rates := FContext.Session.RoadRunner.getReactionRates;
+  for i := 0 to Length (Rates) - 1 do
+      if abs (Rates[i]) < ZeroFluxThreshold then
          begin
-         FluxId := FContext.Session.RoadRunner.getReactionIds()[i];
+         Ids := ReactionIds;
+         if i <= High (Ids) then
+            FluxId := Ids[i];
          exit (True);
          end;
   Exit (False);
@@ -1718,10 +1721,25 @@ begin
   PopulateJacobian;
   PopulateEigenvalues;
   PopulateElasticities;
+  { A zero flux makes the control coefficients FOR THAT REACTION undefined --
+    it does not make the calculation impossible. A model with one dead reaction
+    alongside live ones computes perfectly well, and refusing here meant Iridium
+    declined work that Tellurium does without complaint.
+
+    So the warning stays -- it is friendlier than the library's own message for
+    the closed model that prompted it -- but it no longer replaces the
+    calculation. If the attempt genuinely fails, report what the library said
+    and carry on, rather than letting the exception abandon the rest of the
+    recompute. }
   if AnyFluxesZero (ZERO_FLUX_THRESHOLD, FluxId) then
-     showmessage ('Warning: The reaction flux ' + FluxId + ' is zero, the flux control coefficients will be undefined')
-  else
-     PopulateFluxCC;
+     showmessage ('Warning: the reaction flux ' + FluxId + ' is zero, so any flux ' +
+                  'control coefficient involving it may be undefined.');
+  try
+    PopulateFluxCC;
+  except
+    on E: Exception do
+      showmessage ('The flux control coefficients could not be computed: ' + E.Message);
+  end;
   PopulateConcentrationCC;
   FHasData := True;
 
@@ -1729,8 +1747,7 @@ begin
   FitSectionToContent(FSecJacobian);
   FitSectionToContent(FSecEigenvalues);
   FitSectionToContent(FSecElasticities);
-  if not AnyFluxesZero (ZERO_FLUX_THRESHOLD, FluxId) then
-     FitSectionToContent(FSecFluxCC);
+  FitSectionToContent(FSecFluxCC);
   FitSectionToContent(FSecConcCC);
 
   if FContext <> nil then
@@ -1898,13 +1915,24 @@ end;
 
 
 { The values of whatever the user ticked, in the order the selector lists
-  them. Read back through computeSteadyStateValues rather than per-quantity
-  getters: it answers for the selection list ApplyObservableSelection just
-  set, so the names and the numbers cannot get out of step. }
+  them. Read one at a time with getValue, so the name and the number are
+  paired by construction rather than by two lists lining up.
+
+  This deliberately does NOT go through computeSteadyStateValues. That call
+  runs the solver -- libComputeSteadyStateValues solves internally -- so
+  reading the grid used to re-solve the model, and a second solve trips a
+  libRoadRunner bug that corrupts conserved moiety totals (it rebuilds them
+  from the current dependent species plus the init[] values of the rest).
+  On Hynne 2001 glycolysis that moved GlcX off a true 6.803649 and walked it
+  further on every repopulate.
+
+  EnsureSteadyState has already reset and solved by the time we get here,
+  and getValue only reads, so that one solve is now the only one and every
+  panel below reads the same state. Keep it that way: a per-quantity getter
+  here is the point, not an incidental choice. }
 procedure TFrameSteadyState.PopulateObservables;
 var
   Names:  TArray<string>;
-  Values: TArray<Double>;
   G:      TStringGrid;
   I:      Integer;
 begin
@@ -1913,22 +1941,17 @@ begin
   SetupKeyValueGrid(FSecObservables, 'Observable', 'Value', Length(Names));
   if Length(Names) = 0 then Exit;
 
-  Values := FContext.Session.RoadRunner.computeSteadyStateValues;
-
   G := FSecObservables.Grid;
   G.BeginUpdate;
   try
     for I := 0 to High(Names) do
     begin
       G.Cells[0, I] := Names[I];
-      { A short answer is not an error worth an exception — RoadRunner can
-        return fewer values than asked for if it dropped a selection it
-        could not evaluate. Show the name with no value rather than
-        pairing it with the wrong number. }
-      if I <= High(Values) then
-        G.Cells[1, I] := FormatCell(Values[I], FDecimalPlaces)
-      else
-        G.Cells[1, I] := '';
+      { getValue answers 0 for an id it cannot resolve rather than raising,
+        so an unrecognised selection shows as 0 rather than blank as it did
+        when RoadRunner returned a short answer. }
+      G.Cells[1, I] := FormatCell(
+        FContext.Session.RoadRunner.getValue(AnsiString(Names[I])), FDecimalPlaces);
     end;
   finally
     G.EndUpdate;
@@ -2260,6 +2283,12 @@ begin
       end;
       SB.AppendLine(']');
     end;
+    { Same reset the panel does before solving — see EnsureSteadyState. In a
+      model with conserved cycles, solving after a simulation re-initialises
+      only the independent species and leaves the dependent ones where the run
+      left them, so the conserved total drifts. Without this line the script
+      would not reproduce what the panel showed. }
+    SB.AppendLine('r.reset()');
     SB.AppendLine('r.steadyState()');
     SB.AppendLine;
 

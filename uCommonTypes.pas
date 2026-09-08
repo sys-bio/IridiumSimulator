@@ -42,7 +42,31 @@ type
       procedure ClearFiles;
   end;
 
+{ Case-sensitive lookup in a TStrings.
+
+  SBML identifiers are case-sensitive, so a model may legitimately declare
+  both 'a' and 'A' — which reach the result matrix, the axis combos and the
+  observable lists as '[a]' and '[A]'. TStrings.IndexOf compares with
+  CompareText unless the list happens to be a TStringList with CaseSensitive
+  set, so it answers with whichever of the two comes first and the caller
+  then operates on the wrong observable. Use this wherever the string being
+  looked up is a model identifier and the list is not known to be
+  case-sensitive; a miss stays a miss, because a name that differs only in
+  case names a different thing. }
+function IndexOfExact(AStrings: TStrings; const AName: string): Integer;
+
 implementation
+
+function IndexOfExact(AStrings: TStrings; const AName: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if AStrings = nil then Exit;
+  for I := 0 to AStrings.Count - 1 do
+    if AStrings[I] = AName then
+      Exit(I);
+end;
 
 constructor TLoadDataFile.Create;
 begin
@@ -67,6 +91,8 @@ begin
   inherited;
   Files         := TList<TLoadDataFile>.Create;
   DisplayedIds  := TStringList.Create;
+  { SeriesIds carry the data file's name; compare them exactly. }
+  DisplayedIds.CaseSensitive := True;
   SelectedIndex := -1;
 end;
 

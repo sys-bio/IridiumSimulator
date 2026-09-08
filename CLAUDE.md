@@ -161,9 +161,10 @@ deliberately decoupled so frames never reference the main form directly.
     and Unselect All) chooses what the first output grid reports. The group box, tab
     control and two buttons are in the `.fmx` so they can be laid out in the IDE; the
     tabs and their listboxes are built in code because their contents come from the
-    model. The checklist is the single authority: it drives
-    `setSteadyStateSelectionListEx` at Compute, and the grid is read back through
-    `computeSteadyStateValues` so names and numbers cannot drift apart.
+    model. The checklist is the single authority: `PopulateObservables` walks it and
+    reads each entry with `getValue`, so names and numbers are paired by construction.
+    It deliberately does **not** use RoadRunner's steady-state selection list — see
+    *Steady state: one solve per Compute* below.
   - `uFrameParameterScan.pas` — parameter scans.
   - `uFrameMetadata.pas` — the simulation-metadata report (see below). Computes and
     plots nothing, so `ActiveAnalysisKey` deliberately has no entry for it and the
@@ -577,6 +578,59 @@ loads it through the same sequence as Import SBML (`Unload` → `ClearPlotAndLoa
   "Loading..." message would otherwise be searched for.
 - Status rows ("Searching...", "No models match...") carry no id in `TagString`, which is
   what makes clicking them do nothing.
+
+### Steady state: one solve per Compute
+
+**A model with conserved moieties gets a wrong steady state if the solver runs more
+than once from a state that is not `init[]`.** This is a libRoadRunner bug (present in
+2.9.1 and 2.9.2), not something Iridium can fix, so the panel is built to keep the
+solver to a single run and everything below depends on that.
+
+The bug: on every solve, libRoadRunner rebuilds the conserved moiety totals, and gets
+them wrong whenever the current state differs from `init[]`. The total comes out as
+*(current value of the dependent species) + (`init[]` values of the other members)*, so
+it drifts by exactly how far the other members have moved from their starting values.
+The solver then converges cleanly — residual ~1e-13, no error, no warning — onto the
+wrong conservation surface. Nothing about the answer looks wrong.
+
+On Hynne 2001 glycolysis (`ATP+ADP+AMP` = 3.93), repeated solves walked GlcX away from
+its true value, each solve compounding the last:
+
+    solves   1          2          3          4      ...   fixed point
+    GlcX     6.803649   6.843602   6.854115   6.856824     6.857752
+    total    3.930000   3.650521   3.584063   3.567362     3.561675
+
+`reset` is what makes a solve safe: it puts the model back at `init[]`, where the totals
+come out right. **One reset covers exactly one solve.**
+
+Consequences for this panel, all of which are load-bearing:
+
+- **`EnsureSteadyState` resets before it solves, and is the only place that solves.**
+  The reset is not defensive tidiness; without it every Compute after a time-course
+  returns a wrong answer.
+- **`PopulateObservables` reads with `getValue`, never `computeSteadyStateValues`.**
+  Despite the name, `computeSteadyStateValues` *solves* — `libComputeSteadyStateValues`
+  runs the solver internally — so reading the grid through it re-solved the model and
+  moved the state before `PopulateJacobian`, `PopulateEigenvalues` and the
+  control-coefficient panels read it. The `getValue` loop is the point, not an
+  incidental choice.
+- **`TRoadRunner.computeSteadyStateValues` (bindings) must not call `libSteadyState`.**
+  It used to, on top of the C API's own internal solve — two solves per call. Do not
+  reintroduce it; the comment on the function says so.
+- `getValue` answers `0` for an id it cannot resolve rather than raising, so an
+  unrecognised observable shows as 0, not blank.
+
+RoadRunner's steady-state selection list is no longer used: `ApplyObservableSelection`
+and its `setSteadyStateSelectionListEx` call were removed once the grid stopped reading
+through `computeSteadyStateValues`. The binding itself stays — it is general API and the
+bindings' own tests exercise it.
+
+The symptom to recognise, if this is ever undone: the steady state disagrees slightly
+with a long time-course and with Copasi, both of which are right. It reads like a solver
+tolerance problem and is not — no tolerance or solver choice (`nleq1`, `nleq2`, `newton`,
+`newton_linesearch` all agree) affects it. The tell is the conserved total: check
+`ATP+ADP+AMP` against its value at `init[]`. Full analysis and the upstream bug report
+are in `D:\Documents\Tellurium\BugSteadyState\`.
 
 ### Notes when editing
 

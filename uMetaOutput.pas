@@ -51,11 +51,21 @@ uses
   System.Math;
 
 { Result columns carry RoadRunner's names, so a floating species appears
-  as '[A]' while the model file calls it 'A'. Accept either spelling. }
+  as '[A]' while the model file calls it 'A'. Accept either spelling.
+
+  Case-sensitively first: SBML ids are case-sensitive, so a model with both
+  'a' and 'A' has columns that differ only in case and a case-insensitive
+  match would return the wrong one. The case-insensitive sweep is the
+  fallback, for a name whose spelling differs only in case from the single
+  column that could match. }
 function FindColumn(const AData: T2DMatrix; const AName: string): Integer;
 var
   I: Integer;
 begin
+  for I := 0 to AData.c - 1 do
+    if (AData.columnHeader[I] = AName) or
+       (AData.columnHeader[I] = '[' + AName + ']') then
+      Exit(I);
   for I := 0 to AData.c - 1 do
     if SameText(AData.columnHeader[I], AName) or
        SameText(AData.columnHeader[I], '[' + AName + ']') then

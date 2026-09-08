@@ -753,11 +753,11 @@ begin
         where the combo is rebuilt, and cleared there. }
       if Result and (FPendingX <> '') and (cbXAxis.Items.Count > 0) then
       begin
-        Idx := cbXAxis.Items.IndexOf(FPendingX);
+        Idx := IndexOfExact(cbXAxis.Items, FPendingX);
         { 'time' is itself, but a phase portrait's x: names a species and
           needs the same translation as the y: entries. }
         if (Idx < 0) and Known.TryGetValue(FPendingX, ModelId) then
-          Idx := cbXAxis.Items.IndexOf(ModelId);
+          Idx := IndexOfExact(cbXAxis.Items, ModelId);
         if Idx >= 0 then
         begin
           cbXAxis.ItemIndex := Idx;
@@ -1409,7 +1409,7 @@ begin
       //AddCategoryToXAxis(ocCompartments);
 
       if PrevX <> '' then
-        cbXAxis.ItemIndex := cbXAxis.Items.IndexOf(PrevX);
+        cbXAxis.ItemIndex := IndexOfExact(cbXAxis.Items, PrevX);
 
       { A preset's x: overrides the remembered choice — the file is
         describing this experiment, and 'x' is how a phase portrait is
@@ -1417,12 +1417,12 @@ begin
         falls through to the remembered choice. }
       if FPendingX <> '' then
       begin
-        Idx := cbXAxis.Items.IndexOf(FPendingX);
+        Idx := IndexOfExact(cbXAxis.Items, FPendingX);
         { The combo holds the model's own ids, so a species named in the
           block has to be looked up in RoadRunner's concentration form
           as well. 'time' matches directly. }
         if Idx < 0 then
-          Idx := cbXAxis.Items.IndexOf('[' + FPendingX + ']');
+          Idx := IndexOfExact(cbXAxis.Items, '[' + FPendingX + ']');
         if Idx >= 0 then
           cbXAxis.ItemIndex := Idx;
         FPendingX := '';
@@ -1558,13 +1558,15 @@ begin
   Result := True;
   if (not FHasData) or (FLastData = nil) then Exit;
 
-  { X column must be present. }
+  { X column must be present. Exactly: the bindings' columnHeader is an
+    ordinary TStringList, so its own IndexOf would accept '[a]' for '[A]'
+    and report a stale result as still usable. }
   Name := GetSelectedXAxisName;
-  if FLastData.columnHeader.IndexOf(Name) < 0 then Exit;
+  if IndexOfExact(FLastData.columnHeader, Name) < 0 then Exit;
 
   { Every Y column must be present. }
   for I := 0 to FSelectedYNames.Count - 1 do
-    if FLastData.columnHeader.IndexOf(FSelectedYNames[I]) < 0 then Exit;
+    if IndexOfExact(FLastData.columnHeader, FSelectedYNames[I]) < 0 then Exit;
 
   Result := False;
 end;
@@ -1743,7 +1745,7 @@ begin
       Selection.CaseSensitive := True;  { SBML IDs are case-sensitive }
       Selection.Add(TIME_COLUMN_LABEL);
 
-      if not SameText(XName, TIME_COLUMN_LABEL) and
+      if (XName <> TIME_COLUMN_LABEL) and
          (Selection.IndexOf(XName) < 0) then
         Selection.Add(XName);
 
@@ -1960,7 +1962,7 @@ var
   begin
     Found := False;
     for J := 0 to High(Selection) do
-      if SameText(Selection[J], AName) then
+      if Selection[J] = AName then
       begin
         Found := True;
         Break;
@@ -1990,7 +1992,7 @@ begin
     Tellurium needs every referenced column present in selection exactly once. }
   SetLength(Selection, 1);
   Selection[0] := 'time';
-  if not SameText(XName, 'time') then
+  if XName <> TIME_COLUMN_LABEL then
     AddToSelection(XName);
   for I := 0 to High(YNames) do
     AddToSelection(YNames[I]);

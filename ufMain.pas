@@ -72,7 +72,7 @@ uses
   ufRateLawOptions, RateLaw.Registry;
 
 const
-    VERSION = '0.986';
+    VERSION = '0.987';
 
 type
   TfrmMain = class(TForm, IAnalysisContext)
@@ -4111,12 +4111,21 @@ var
   Series:  TPlotSeries;
   XLabel:  string;
 
+  { Exact match first. SBML ids are case-sensitive, so a model with both
+    'a' and 'A' has columns '[a]' and '[A]': matching case-insensitively
+    resolved both Y names to whichever came first, and the plot got two
+    series carrying the same name. The case-insensitive sweep is kept as a
+    fallback only, so a caller whose spelling differs only in case from the
+    one column that could match still finds it. }
   function FindCol(const AName: string): Integer;
   var
     K: Integer;
   begin
     Result := -1;
     if AName = '' then Exit;
+    for K := 0 to AData.c - 1 do
+      if AData.columnHeader[K] = AName then
+        Exit(K);
     for K := 0 to AData.c - 1 do
       if SameText(AData.columnHeader[K], AName) then
         Exit(K);

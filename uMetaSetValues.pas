@@ -173,8 +173,10 @@ begin
   if (Length(Bare) > 2) and (Bare[1] = '[') and (Bare[Length(Bare)] = ']') then
     Bare := Copy(Bare, 2, Length(Bare) - 2);
 
+  { Exactly: SBML ids are case-sensitive, so 'a' and 'A' are two species
+    and a set: value written for one must not claim the other's slider. }
   for IV in ACmd.SetValues do
-    if SameText(IV.Name, AName) or SameText(IV.Name, Bare) then
+    if (IV.Name = AName) or (IV.Name = Bare) then
       Exit(True);
 end;
 

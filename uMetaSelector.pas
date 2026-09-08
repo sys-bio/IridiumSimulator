@@ -120,6 +120,9 @@ begin
   FKind   := AKind;
   FGetSet := AGetSet;
   FLabels := TStringList.Create;
+  { Reselection is keyed on the label; two labels differing only in case
+    are two experiments. }
+  FLabels.CaseSensitive := True;
 
   FHost := TLayout.Create(AOwner);
   FHost.Height  := 52;

@@ -441,7 +441,7 @@ begin
       { Grey out names that already have an active slider, or that are
         the currently-locked parameter. }
       if IsActive(Name) or
-         ((FLockedParam <> '') and SameText(Name, FLockedParam)) then
+         ((FLockedParam <> '') and (Name = FLockedParam)) then
         Item.TextSettings.FontColor := TAlphaColorRec.Gray
       else
         Item.TextSettings.FontColor := TAlphaColorRec.Null;
@@ -617,7 +617,7 @@ begin
   { If this row corresponds to the currently-locked parameter, disable
     its trackbar and reset button so the user can see (and not change)
     the value. }
-  if (FLockedParam <> '') and SameText(AName, FLockedParam) then
+  if (FLockedParam <> '') and (AName = FLockedParam) then
   begin
     Row.Track.Enabled    := False;
     Row.ResetBtn.Enabled := False;
@@ -820,7 +820,7 @@ var
 begin
   Name := Item.Text;
   if IsActive(Name) then Exit;
-  if (FLockedParam <> '') and SameText(Name, FLockedParam) then
+  if (FLockedParam <> '') and (Name = FLockedParam) then
     Exit;
 
   { chkPosition off (the default) adds at the bottom; on adds at the top.
@@ -1038,7 +1038,9 @@ procedure TFrameSliderContainer.SetLockedParam(const AParamName: string);
 var
   OldIdx, NewIdx: Integer;
 begin
-  if SameText(AParamName, FLockedParam) then Exit;
+  { Exactly, as RowIndexOf already compares: a model may declare both
+    'a' and 'A', and they are different parameters. }
+  if AParamName = FLockedParam then Exit;
 
   if FLockedParam <> '' then
   begin

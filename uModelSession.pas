@@ -244,6 +244,11 @@ begin
   Names := GetTunableNames;
   Lst := TStringList.Create;
   try
+    { CaseSensitive before Sorted: the list is sorted with dupIgnore, so a
+      case-folding compare would collapse a model's 'a' and 'A' into one
+      entry — two structurally different parameter sets would then produce
+      the same signature and the frames would not be told to rebuild. }
+    Lst.CaseSensitive := True;
     Lst.Sorted := True;
     for I := 0 to High(Names) do
       Lst.Add(Names[I]);

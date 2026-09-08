@@ -269,6 +269,7 @@ uses
   System.Math,
   uRoadRunner,
   uMetaSymbolProvider,
+  uCommonTypes,      { IndexOfExact }
   uPlotSeries;
 
 const
@@ -405,7 +406,7 @@ procedure TFrameParameterScan.RestorePanelState(const AState: TScanPanelState);
 var
   Idx: Integer;
 begin
-  Idx := cbParameter.Items.IndexOf(AState.Parameter);
+  Idx := IndexOfExact(cbParameter.Items, AState.Parameter);
   if Idx >= 0 then
     cbParameter.ItemIndex := Idx;
 
@@ -589,7 +590,7 @@ begin
     ModelId := ResolveModelName(Scan.Parameter);
     if ModelId = '' then
       ModelId := Scan.Parameter;
-    Idx := cbParameter.Items.IndexOf(ModelId);
+    Idx := IndexOfExact(cbParameter.Items, ModelId);
     if Idx >= 0 then
       cbParameter.ItemIndex := Idx;
 
@@ -879,7 +880,7 @@ var
   var
     N: string;
   begin
-    Result := SameText(AName, TIME_COLUMN_LABEL);
+    Result := AName = TIME_COLUMN_LABEL;
     if Result then Exit;
     for N in FSelectedObsNames do
       if (N = AName) or (N = '[' + AName + ']') then
@@ -1006,7 +1007,7 @@ begin
       cbParameter.Items.Add(N);
 
     if PrevName <> '' then
-      cbParameter.ItemIndex := cbParameter.Items.IndexOf(PrevName);
+      cbParameter.ItemIndex := IndexOfExact(cbParameter.Items, PrevName);
     if cbParameter.ItemIndex < 0 then
       cbParameter.ItemIndex := 0;
   finally
@@ -1288,7 +1289,14 @@ function TFrameParameterScan.FindColumn(AData: T2DMatrix;
 var
   I: Integer;
 begin
+  { Exact match first: SBML ids are case-sensitive, so a model carrying
+    both 'a' and 'A' has two columns that differ only in case, and a
+    case-insensitive match would answer with the wrong one. The
+    case-insensitive sweep stays as a fallback. }
   Result := -1;
+  for I := 0 to AData.columnHeader.Count - 1 do
+    if AData.columnHeader[I] = AColName then
+      Exit(I);
   for I := 0 to AData.columnHeader.Count - 1 do
     if SameText(AData.columnHeader[I], AColName) then
       Exit(I);
