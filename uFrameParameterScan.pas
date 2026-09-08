@@ -203,6 +203,10 @@ type
     procedure OnSliderChanged(Sender: TObject;
                               const ASliderString: string;
                               const AValue: Single);
+    procedure OnSlidersBatchChanged(Sender: TObject;
+                                    const ANames:  TArray<string>;
+                                    const AValues: TArray<Double>);
+    procedure RunScanAfterSliderChange;
 
     function  ActiveRangeMode:    TScanRangeMode;
     function  ActiveOutputMeasure: TOutputMeasure;
@@ -1854,7 +1858,32 @@ begin
     sliding explores the model FROM the experiment's conditions and the
     experiment stays selected. }
   FContext.Session.SetParameterValue(ASliderString, AValue);
+  RunScanAfterSliderChange;
+end;
 
+{ "Reset all": every value in first, then one scan. A scan per slider sweeps
+  parameter sets the model was never in -- the ones that fail once the
+  sliders have been pushed out of the solvable region, so a reset that had
+  restored everything still produced a string of integrator errors. See
+  TFrameSliderContainer.DoBtnResetClick. }
+procedure TFrameParameterScan.OnSlidersBatchChanged(Sender: TObject;
+  const ANames: TArray<string>; const AValues: TArray<Double>);
+var
+  I: Integer;
+begin
+  if FContext = nil then Exit;
+  if not FContext.Session.IsLoaded then Exit;
+  if FRunningScan then Exit;
+
+  for I := 0 to High(ANames) do
+    if I < Length(AValues) then
+      FContext.Session.SetParameterValue(ANames[I], AValues[I]);
+
+  RunScanAfterSliderChange;
+end;
+
+procedure TFrameParameterScan.RunScanAfterSliderChange;
+begin
   FRunningScan := True;
   try
     { Snapshot styling BEFORE the clear below: PlotBeginRebuild captures the
@@ -1937,6 +1966,7 @@ procedure TFrameParameterScan.AttachToSliders;
 begin
   if FContext = nil then Exit;
   FContext.SliderContainer.OnSliderChanged := OnSliderChanged;
+  FContext.SliderContainer.OnSlidersBatchChanged := OnSlidersBatchChanged;
   FContext.SliderContainer.ReleaseOnlyMode := False;
 end;
 

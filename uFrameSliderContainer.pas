@@ -45,6 +45,18 @@ type
   TSliderChangedEvent = procedure(Sender: TObject; const ASliderString: string;
                                   const AValue: Single) of object;
 
+  { Fired once for a whole batch of slider values that change together --
+    "Reset all", today. The per-slider event cannot express this: the host
+    recomputes on every one it receives, so a batch delivered slider by
+    slider runs one simulation per slider and every intermediate run sees a
+    mixture of restored and un-restored values. When several sliders have
+    been pushed into a region the integrator cannot solve, those mixtures
+    fail, and the user gets a string of CVODE errors from a reset that did
+    in fact restore everything. The batch event applies the lot, then
+    recomputes once. }
+  TSlidersBatchEvent = procedure(Sender: TObject; const ANames: TArray<string>;
+                                 const AValues: TArray<Double>) of object;
+
   TSliderRow = record
     Layout:    TLayout;
     RemoveBtn: TButton;
@@ -73,6 +85,7 @@ type
     FRows:            TArray<TSliderRow>;
     FOwned:           TObjectList<TComponent>;
     FOnSliderChanged: TSliderChangedEvent;
+    FOnSlidersBatchChanged: TSlidersBatchEvent;
     FReleaseOnlyMode: Boolean;
 
     { Full catalogue: parallel arrays kept in sync }
@@ -160,6 +173,14 @@ type
 
     property OnSliderChanged: TSliderChangedEvent read  FOnSliderChanged
                                                   write FOnSliderChanged;
+
+    { Optional. When assigned, "Reset all" reports every restored value
+      through this instead of firing OnSliderChanged once per row, so the
+      host applies them all and recomputes once. Leave it unassigned and
+      the per-row behaviour is used, which keeps the frame usable on its
+      own. }
+    property OnSlidersBatchChanged: TSlidersBatchEvent
+      read FOnSlidersBatchChanged write FOnSlidersBatchChanged;
 
     { When False (default): OnSliderChanged fires continuously while the
       user drags a slider. When True: OnSliderChanged fires only once,
@@ -949,14 +970,32 @@ begin
      FOnSliderChanged(Self, Row.ParamName, InitVal);
 end;
 
+{ Restore every slider to the value the model was loaded with.
+
+  The notification is deliberately NOT per row. Recomputing after each row
+  in turn means the host runs one simulation per slider, and every run but
+  the last sees a half-restored parameter set. That is a set the model was
+  never in, and if the sliders were moved somewhere the integrator cannot
+  solve, those intermediate sets are exactly where it fails -- so a reset
+  that restored everything correctly still produced a run of CVODE errors,
+  one per remaining slider. Worse, the host's recompute is called from
+  inside this loop, so anything it raised abandoned the loop partway and
+  left the remaining sliders untouched: hence "I have to hit Reset All
+  several times". Widgets are updated first, then the whole set is
+  reported once. }
 procedure TFrameSliderContainer.DoBtnResetClick(Sender: TObject);
 var
   I:              Integer;
   InitVal:        Double;
   Row:            TSliderRow;
   NewMin, NewMax: Single;
+  Names:          TArray<string>;
+  Values:         TArray<Double>;
 begin
   if Length(FRows) = 0 then Exit;
+
+  SetLength(Names,  Length(FRows));
+  SetLength(Values, Length(FRows));
 
   for I := 0 to High(FRows) do
   begin
@@ -965,7 +1004,7 @@ begin
 
     Row.Track.OnChange := nil;
     try
-      { See the note in DoBtnRowResetClick: Min/Max and Frequency go
+      { See the note in DoResetSingleSlider: Min/Max and Frequency go
         together. }
       if (InitVal < Row.Track.Min) or (InitVal > Row.Track.Max) then
       begin
@@ -980,9 +1019,23 @@ begin
 
     Row.Lbl.Text := FormatLabelText(Row.ParamName, InitVal);
 
-    if Assigned(FOnSliderChanged) then
-      FOnSliderChanged(Self, Row.ParamName, InitVal);
+    Names[I]  := Row.ParamName;
+    Values[I] := InitVal;
   end;
+
+  if Assigned(FOnSlidersBatchChanged) then
+    FOnSlidersBatchChanged(Self, Names, Values)
+  else
+    { No batch handler: fall back to the per-row event so the frame still
+      works standalone. Guarded so one host failure cannot leave the rest
+      of the sliders unreported. }
+    for I := 0 to High(Names) do
+      if Assigned(FOnSliderChanged) then
+        try
+          FOnSliderChanged(Self, Names[I], Values[I]);
+        except
+          { keep going -- the widgets are already restored }
+        end;
 end;
 
 procedure TFrameSliderContainer.DoLabelMouseDown(Sender: TObject;

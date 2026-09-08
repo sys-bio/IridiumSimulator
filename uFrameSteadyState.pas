@@ -226,6 +226,9 @@ type
     procedure OnSliderReleased(Sender: TObject;
                                const ASliderString: string;
                                const AValue: Single);
+    procedure OnSlidersBatchChanged(Sender: TObject;
+                                    const ANames:  TArray<string>;
+                                    const AValues: TArray<Double>);
 
     procedure AttachBar3DButton(var Sec: TSteadyStateSection;
                                 AKind: TBar3DMatrixKind);
@@ -2112,6 +2115,24 @@ begin
   RecomputeAll;
 end;
 
+{ "Reset all": apply every value, then solve once. Solving per slider walks
+  the model through parameter sets it was never in -- the ones that fail
+  when the sliders have been pushed out of the solvable region. See
+  TFrameSliderContainer.DoBtnResetClick. }
+procedure TFrameSteadyState.OnSlidersBatchChanged(Sender: TObject;
+  const ANames: TArray<string>; const AValues: TArray<Double>);
+var
+  I: Integer;
+begin
+  if FContext = nil then Exit;
+
+  for I := 0 to High(ANames) do
+    if I < Length(AValues) then
+      FContext.Session.SetParameterValue(ANames[I], AValues[I]);
+
+  RecomputeAll;
+end;
+
 
 function TFrameSteadyState.CSVEscape(const S: string): string;
 begin
@@ -2572,6 +2593,7 @@ begin
     time-course integration and we don't want to hammer them on every
     thumb pixel. Handler is named OnSliderReleased to document that. }
   FContext.SliderContainer.OnSliderChanged := OnSliderReleased;
+  FContext.SliderContainer.OnSlidersBatchChanged := OnSlidersBatchChanged;
   FContext.SliderContainer.ReleaseOnlyMode := True;
 end;
 

@@ -234,6 +234,10 @@ type
     procedure OnSliderChanged(Sender: TObject;
                               const ASliderString: string;
                               const AValue: Single);
+    procedure OnSlidersBatchChanged(Sender: TObject;
+                                    const ANames:  TArray<string>;
+                                    const AValues: TArray<Double>);
+    procedure RunAfterSliderChange;
 
     procedure SessionStateChanged(Sender: TObject);
     procedure SessionModelReloaded(Sender: TObject;
@@ -935,6 +939,7 @@ procedure TFrameTimeCourse.AttachToSliders;
 begin
   if FContext = nil then Exit;
   FContext.SliderContainer.OnSliderChanged := OnSliderChanged;
+  FContext.SliderContainer.OnSlidersBatchChanged := OnSlidersBatchChanged;
   FContext.SliderContainer.ReleaseOnlyMode := False;  { continuous updates }
 end;
 
@@ -1917,9 +1922,41 @@ begin
     experiment stays selected — it still describes where the exploration
     started. }
   FContext.Session.SetParameterValue(ASliderString, AValue);
+  RunAfterSliderChange;
+end;
+
+{ "Reset all": every value applied first, then a single run. Running per
+  slider would simulate parameter sets the model was never in, which is
+  where the integrator fails after the sliders have been pushed somewhere
+  it cannot solve. See TFrameSliderContainer.DoBtnResetClick. }
+procedure TFrameTimeCourse.OnSlidersBatchChanged(Sender: TObject;
+  const ANames: TArray<string>; const AValues: TArray<Double>);
+var
+  I: Integer;
+begin
+  if FContext = nil then Exit;
+
+  for I := 0 to High(ANames) do
+    if I < Length(AValues) then
+      FContext.Session.SetParameterValue(ANames[I], AValues[I]);
+
+  RunAfterSliderChange;
+end;
+
+procedure TFrameTimeCourse.RunAfterSliderChange;
+begin
   RunSimulation;
+
+  { Guarded: a run the integrator failed can leave RoadRunner's state
+    non-finite, and Reset raising here would escape through the trackbar's
+    OnChange into whatever drove the change -- which is how a failed
+    "Reset all" used to abandon the sliders it had not reached yet. }
   if FContext.Session.IsLoaded then
-    FContext.Session.RoadRunner.Reset;
+    try
+      FContext.Session.RoadRunner.Reset;
+    except
+      { the next EnsureLoaded rebuilds the engine }
+    end;
 end;
 
 
