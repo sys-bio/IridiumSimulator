@@ -110,9 +110,13 @@ that is now a behavioural difference between the two copies, not just a file-lis
   `uAntimonyRaw.pas`, `uAntimonyTypes.pas`). **This replaced the old in-repo
   `uAntimonyAPI.pas`, which is gone.** `TModelErrorState` now lives in `uAntimonyTypes`
   and nowhere else. Two things to know: the raw unit binds ~135 entry points and
-  **refuses to load if any is missing**, so an older `libantimony.dll` makes the app halt
-  at start-up with "Unable to find the Antimony library" — the matching DLL is the one in
-  `libAntimony_Delphi_Bindings\WinBinary\lib\`. And `freeAll` must be called after a batch of queries,
+  **refuses to load if any is missing**, so an older `libantimony.dll` / `.dylib` makes the
+  app halt at start-up with "Unable to load the Antimony library", followed by the
+  loader's own `errMsg` naming the missing entry points. It needs **libantimony 3.2.0 or
+  later** on every platform — the matching DLL is the one in
+  `libAntimony_Delphi_Bindings\WinBinary\lib\`, and the Mac build deploys
+  `OSXARM64\OSX64ARM_libs\libantimony.dylib`, which must be kept in step with it (a
+  pre-3.2 dylib left there is what broke the Mac build once the bindings moved). And `freeAll` must be called after a batch of queries,
   because the library leaks without it.
 - `..\ModelCheckerLib\` — the rate law checker (`RateLaw.*.pas`), with its own console
   test harness. **RTL-only by design**: nothing in it may reference FMX, libantimony or

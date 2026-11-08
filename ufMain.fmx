@@ -1809,6 +1809,50 @@ object frmMain: TfrmMain
     end
     object mnuEdit: TMenuItem
       Text = 'Edit'
+      object mnuEditUndo: TMenuItem
+        Locked = True
+        Text = 'Undo'
+        ShortCut = 16474
+        OnClick = mnuEditUndoClick
+      end
+      object mnuEditRedo: TMenuItem
+        Locked = True
+        Text = 'Redo'
+        ShortCut = 16473
+        OnClick = mnuEditRedoClick
+      end
+      object mnuEditSep1: TMenuItem
+        Locked = True
+        Text = '-'
+      end
+      object mnuEditCut: TMenuItem
+        Locked = True
+        Text = 'Cut'
+        ShortCut = 16472
+        OnClick = mnuEditCutClick
+      end
+      object mnuEditCopy: TMenuItem
+        Locked = True
+        Text = 'Copy'
+        ShortCut = 16451
+        OnClick = mnuEditCopyClick
+      end
+      object mnuEditPaste: TMenuItem
+        Locked = True
+        Text = 'Paste'
+        ShortCut = 16470
+        OnClick = mnuEditPasteClick
+      end
+      object mnuEditSep2: TMenuItem
+        Locked = True
+        Text = '-'
+      end
+      object mnuEditSelectAll: TMenuItem
+        Locked = True
+        Text = 'Select All'
+        ShortCut = 16449
+        OnClick = mnuEditSelectAllClick
+      end
     end
     object mnuHelp: TMenuItem
       Text = 'Help'

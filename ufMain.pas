@@ -194,6 +194,20 @@ type
     btnReportLighDark: TButton;
     btnCopyReport: TButton;
     btnSaveReportToPDF: TButton;
+    mnuEditUndo: TMenuItem;
+    mnuEditRedo: TMenuItem;
+    mnuEditSep1: TMenuItem;
+    mnuEditCut: TMenuItem;
+    mnuEditCopy: TMenuItem;
+    mnuEditPaste: TMenuItem;
+    mnuEditSep2: TMenuItem;
+    mnuEditSelectAll: TMenuItem;
+    procedure mnuEditUndoClick(Sender: TObject);
+    procedure mnuEditRedoClick(Sender: TObject);
+    procedure mnuEditCutClick(Sender: TObject);
+    procedure mnuEditCopyClick(Sender: TObject);
+    procedure mnuEditPasteClick(Sender: TObject);
+    procedure mnuEditSelectAllClick(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure btnTimeCourse1Click(Sender: TObject);
     procedure btnSteadyStateClick(Sender: TObject);
@@ -613,6 +627,16 @@ type
     function SelectPdfFileForSaving : string;
 
     procedure CopyTextToTextWindow (AString : String);
+
+    { What the Edit menu acts on. A menu shortcut is dispatched BEFORE the
+      focused control sees the key, so Ctrl+C in, say, a time-course spin
+      edit reaches the menu, not the edit. Routing on focus keeps every text
+      control's clipboard working; anything else falls back to the Antimony
+      editor when it is on screen. nil when there is nothing to act on. }
+    function  EditMenuTarget: TFmxObject;
+    { The designer stores Ctrl shortcuts; on macOS the convention is Cmd, and
+      Ctrl+key is a different key there. Re-maps the Edit items at startup. }
+    procedure AdaptEditMenuShortcuts;
   public
     { Public declarations }
     procedure SplitterBeforeMove;
@@ -750,6 +774,8 @@ begin
   PPointer(Splitter1)^ := TMySplitter;
   PPointer(Splitter2)^ := TMySplitter;
 
+  AdaptEditMenuShortcuts;
+
   moAntimony.BackgroundColor := $FF1F1F1F;
   moAntimony.textColor := $FFFFFFFF;
   moAntimony.CaretColor := $FF808080;
@@ -798,7 +824,10 @@ begin
 
   if not LoadAntimonyLibrary(errMsg) then
      begin
-     Showmessage ('Unable to find the Antimony library. This is usually the result of a bad installation.');
+     { errMsg distinguishes "not found" from "found but too old" (missing
+       entry points), which this message alone cannot. }
+     Showmessage ('Unable to load the Antimony library. This is usually the result of a bad installation.'
+       + sLineBreak + sLineBreak + errMsg);
      Halt;
      end;
   if not uRoadRunner.loadRoadRunner(errMsgAnsi) then
@@ -2615,6 +2644,104 @@ end;
 procedure TfrmMain.mnuQuitClick(Sender: TObject);
 begin
   Close;
+end;
+
+{ -- Edit menu ------------------------------------------------------------- }
+
+function TfrmMain.EditMenuTarget: TFmxObject;
+var
+  F: IControl;
+begin
+  Result := nil;
+  F := Focused;
+  if F <> nil then
+  begin
+    Result := F.GetObject;
+    if (Result is TSkiaCodeEditor) or (Result is TCustomEdit) or
+       (Result is TCustomMemo) then
+      Exit;
+    Result := nil;
+  end;
+  if moAntimony.ParentedVisible then
+    Result := moAntimony;
+end;
+
+procedure TfrmMain.AdaptEditMenuShortcuts;
+{$IFDEF MACOS}
+  procedure CtrlToCmd(AItem: TMenuItem);
+  begin
+    if AItem.ShortCut and scCtrl <> 0 then
+      AItem.ShortCut := (AItem.ShortCut and not scCtrl) or scCommand;
+  end;
+var
+  I: Integer;
+{$ENDIF}
+begin
+{$IFDEF MACOS}
+  for I := 0 to mnuEdit.ItemsCount - 1 do
+    CtrlToCmd(mnuEdit.Items[I]);
+  { Ctrl+Y is a Windows idiom; the Mac one is Shift+Cmd+Z. }
+  mnuEditRedo.ShortCut := scCommand or scShift or Ord('Z');
+{$ENDIF}
+end;
+
+procedure TfrmMain.mnuEditUndoClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).Undo
+  else if T is TCustomEdit then TCustomEdit(T).Undo
+  else if T is TCustomMemo then TCustomMemo(T).UnDo;
+end;
+
+procedure TfrmMain.mnuEditRedoClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  { FMX's own edits have no redo. }
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).Redo;
+end;
+
+procedure TfrmMain.mnuEditCutClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).CutSelection
+  else if T is TCustomEdit then TCustomEdit(T).CutToClipboard
+  else if T is TCustomMemo then TCustomMemo(T).CutToClipboard;
+end;
+
+procedure TfrmMain.mnuEditCopyClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).CopySelection
+  else if T is TCustomEdit then TCustomEdit(T).CopyToClipboard
+  else if T is TCustomMemo then TCustomMemo(T).CopyToClipboard;
+end;
+
+procedure TfrmMain.mnuEditPasteClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).PasteClipboard
+  else if T is TCustomEdit then TCustomEdit(T).PasteFromClipboard
+  else if T is TCustomMemo then TCustomMemo(T).PasteFromClipboard;
+end;
+
+procedure TfrmMain.mnuEditSelectAllClick(Sender: TObject);
+var
+  T: TFmxObject;
+begin
+  T := EditMenuTarget;
+  if T is TSkiaCodeEditor then TSkiaCodeEditor(T).SelectAll
+  else if T is TCustomEdit then TCustomEdit(T).SelectAll
+  else if T is TCustomMemo then TCustomMemo(T).SelectAll;
 end;
 
 { -- preferences --------------------------------------------------------- }
