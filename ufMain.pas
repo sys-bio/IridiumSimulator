@@ -354,7 +354,6 @@ type
     FireEvent: Boolean;
     FIsModifiedSinceLastSave: Boolean;
 
-    FSavedViewport : TPointF;
     FDragging  : Boolean;
 
     { The rate law report, as markdown, held so the Copy button has a source
@@ -864,7 +863,7 @@ begin
      end;
   if not uRoadRunner.loadRoadRunner(errMsgAnsi) then
      begin
-     Showmessage ('Unable to find the libRoadRunner library. This is usually the result of a bad installation: ' + errMsgAnsi + ')');
+     Showmessage ('Unable to find the libRoadRunner library. This is usually the result of a bad installation: ' + string(errMsgAnsi) + ')');
      Halt;
      end;
 
@@ -2535,7 +2534,7 @@ var
 begin
   frmAbout := TfrmAbout.Create(nil);
   frmAbout.lblRoadRunner.Text := 'Using libroadRunner version: ' + TRoadRunner.getVersionStr();
-  frmAbout.lbllibSBML.Text := TRoadrunner.getlibSBMLVersion();
+  frmAbout.lbllibSBML.Text := string(TRoadrunner.getlibSBMLVersion());
   { libantimony has no instance: it is a C library with one global state,
     loaded once in FormCreate, and the bindings expose it as plain unit
     functions. Qualified because TRoadRunner has a getVersionStr too.
@@ -4099,6 +4098,7 @@ begin
   Panel := CurrentPanelData;
 
   Found := False;
+  Index := -1;  // only read when Found, which also assigns it; this silences W1036
   for i := 0 to Panel.Files.Count - 1 do
       if cboLoadedFilename.items[cboLoadedFilename.ItemIndex] = Panel.Files[i].FileName then
          begin
@@ -4349,7 +4349,7 @@ procedure TfrmMain.PlotData(const AData: T2DMatrix;
   const AXAxisName: string;
   const AYAxisNames: TArray<string>);
 var
-  I, J, NumRows: Integer;
+  I, NumRows: Integer;
   XColIdx, YColIdx: Integer;
   Series:  TPlotSeries;
   XLabel:  string;
