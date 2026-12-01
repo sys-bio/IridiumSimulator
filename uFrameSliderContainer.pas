@@ -272,7 +272,7 @@ begin
     EdMin.Position.Y  := 12;
     EdMin.Width       := 180;
     EdMin.Height      := 26;
-    EdMin.Text        := FloatToStr(AMin);
+    EdMin.Text        := FloatToStr(AMin, TFormatSettings.Invariant);
 
     LblMax             := TLabel.Create(F);
     LblMax.Parent      := F;
@@ -288,7 +288,7 @@ begin
     EdMax.Position.Y  := 46;
     EdMax.Width       := 180;
     EdMax.Height      := 26;
-    EdMax.Text        := FloatToStr(AMax);
+    EdMax.Text        := FloatToStr(AMax, TFormatSettings.Invariant);
 
     BtnCancel             := TButton.Create(F);
     BtnCancel.Parent      := F;
@@ -312,8 +312,8 @@ begin
 
     if F.ShowModal <> mrOk then Exit;
 
-    if not TryStrToFloat(EdMin.Text, V1) or
-       not TryStrToFloat(EdMax.Text, V2) then
+    if not TryStrToFloat(EdMin.Text.Trim, V1, TFormatSettings.Invariant) or
+       not TryStrToFloat(EdMax.Text.Trim, V2, TFormatSettings.Invariant) then
     begin
       ShowMessage('Please enter valid numbers for Min and Max.');
       Exit;
@@ -398,7 +398,7 @@ end;
 function TFrameSliderContainer.FormatLabelText(const AName: string;
   const AValue: Single): string;
 begin
-  Result := Format('%s = %.4g', [AName, AValue]);
+  Result := Format('%s = %.4g', [AName, AValue], TFormatSettings.Invariant);
 end;
 
 { -- catalogue helpers --------------------------------------------------- }

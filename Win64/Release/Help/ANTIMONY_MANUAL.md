@@ -6,6 +6,36 @@ simulate. Because a model is just text, it reads like the chemistry it
 describes, and it can be searched, copied, compared and kept under version
 control like any other document.
 
+## Contents
+
+- [Your first model](#your-first-model)
+  - [Adding a compartment](#adding-a-compartment)
+  - [A species held constant](#a-species-held-constant)
+- [The pieces](#the-pieces)
+  - [Species, compartments and parameters](#species-compartments-and-parameters)
+  - [Initial values](#initial-values)
+  - [Reactions](#reactions)
+  - [Naming a stoichiometry](#naming-a-stoichiometry)
+  - [Constants and variables](#constants-and-variables)
+  - [Assignment rules](#assignment-rules)
+  - [Rate rules](#rate-rules)
+  - [Events](#events)
+  - [Function definitions](#function-definitions)
+  - [Amounts and concentrations](#amounts-and-concentrations)
+  - [Units](#units)
+  - [Display names](#display-names)
+  - [Comments](#comments)
+  - [Notes and annotations](#notes-and-annotations)
+  - [Numbers and names](#numbers-and-names)
+- [Worked examples](#worked-examples)
+  - [Michaelis–Menten kinetics](#michaelismenten-kinetics)
+  - [A pathway with fixed ends](#a-pathway-with-fixed-ends)
+  - [A dose, repeated](#a-dose-repeated)
+  - [An annotated model](#an-annotated-model)
+- [When something is wrong](#when-something-is-wrong)
+- [Quick reference](#quick-reference)
+- [A note on SBML](#a-note-on-sbml)
+
 ---
 
 ## Your first model

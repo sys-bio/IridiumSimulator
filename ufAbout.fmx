@@ -4,7 +4,7 @@ object frmAbout: TfrmAbout
   BorderIcons = [biSystemMenu]
   BorderStyle = Single
   Caption = 'Iridum Modeling Platform'
-  ClientHeight = 354
+  ClientHeight = 390
   ClientWidth = 496
   Position = MainFormCenter
   FormFactor.Width = 320
@@ -471,7 +471,7 @@ object frmAbout: TfrmAbout
   end
   object Layout1: TLayout
     Align = Bottom
-    Position.Y = 308.000000000000000000
+    Position.Y = 344.000000000000000000
     Size.Width = 496.000000000000000000
     Size.Height = 46.000000000000000000
     Size.PlatformDefault = False
@@ -1257,12 +1257,12 @@ object frmAbout: TfrmAbout
   end
   object lbllibSBML: TLabel
     Position.X = 9.000000000000000000
-    Position.Y = 225.000000000000000000
+    Position.Y = 228.000000000000000000
     Size.Width = 302.000000000000000000
     Size.Height = 17.000000000000000000
     Size.PlatformDefault = False
     Text = 'lbllibSBML'
-    TabOrder = 7
+    TabOrder = 8
     object lbVersion: TSkLabel
       Position.X = -1.000000000000000000
       Position.Y = -93.000000000000000000
@@ -1281,16 +1281,16 @@ object frmAbout: TfrmAbout
   end
   object Label1: TLabel
     Position.X = 8.000000000000000000
-    Position.Y = 267.000000000000000000
+    Position.Y = 293.000000000000000000
     Size.Width = 465.000000000000000000
     Size.Height = 17.000000000000000000
     Size.PlatformDefault = False
     Text = 'License: (Open Source) Artistic License 2.0'
-    TabOrder = 9
+    TabOrder = 10
   end
   object Line2: TLine
     LineType = Bottom
-    Position.Y = 299.000000000000000000
+    Position.Y = 325.000000000000000000
     Size.Width = 496.000000000000000000
     Size.Height = 10.000000000000000000
     Size.PlatformDefault = False
@@ -1298,21 +1298,21 @@ object frmAbout: TfrmAbout
   end
   object lbSkia: TLabel
     Position.X = 8.000000000000000000
-    Position.Y = 246.000000000000000000
+    Position.Y = 272.000000000000000000
     Size.Width = 406.000000000000000000
     Size.Height = 17.000000000000000000
     Size.PlatformDefault = False
     Text = 'lbSkia'
-    TabOrder = 11
+    TabOrder = 12
   end
   object lblWho: TLabel
     Position.X = 9.000000000000000000
-    Position.Y = 287.000000000000000000
+    Position.Y = 313.000000000000000000
     Size.Width = 479.000000000000000000
     Size.Height = 18.000000000000000000
     Size.PlatformDefault = False
     Text = 'lblWho'
-    TabOrder = 12
+    TabOrder = 13
   end
   object Label4: TLabel
     Position.X = 8.000000000000000000
@@ -1333,5 +1333,14 @@ object frmAbout: TfrmAbout
       'The web version is avaiable at: https://sys-bio.github.io/WebIri' +
       'dium/'
     TabOrder = 3
+  end
+  object lblibAntimony: TLabel
+    Position.X = 9.000000000000000000
+    Position.Y = 249.000000000000000000
+    Size.Width = 302.000000000000000000
+    Size.Height = 17.000000000000000000
+    Size.PlatformDefault = False
+    Text = 'lbllibAntimony'
+    TabOrder = 7
   end
 end

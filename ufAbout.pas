@@ -25,6 +25,7 @@ type
     lblWho: TLabel;
     Label4: TLabel;
     Label5: TLabel;
+    lblibAntimony: TLabel;
     procedure btnCloseClick(Sender: TObject);
   private
     { Private declarations }

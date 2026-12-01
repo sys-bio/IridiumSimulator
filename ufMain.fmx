@@ -668,7 +668,7 @@ object frmMain: TfrmMain
     end
     object pnlButtons: TLayout
       Align = Left
-      Size.Width = 433.000000000000000000
+      Size.Width = 457.000000000000000000
       Size.Height = 50.000000000000000000
       Size.PlatformDefault = False
       TabOrder = 1
@@ -881,14 +881,14 @@ object frmMain: TfrmMain
             end>
           HitTest = False
           Position.X = 8.000000000000000000
-          Position.Y = 9.000000000000000000
+          Position.Y = 11.000000000000000000
           Size.Width = 24.000000000000000000
           Size.Height = 24.000000000000000000
           Size.PlatformDefault = False
         end
       end
       object btnTimeCourse: TSpeedButton
-        Hint = 'Run a timecourse simulation'
+        Hint = 'Run a deterministic timecourse simulation'
         Position.X = 145.000000000000000000
         Position.Y = 7.000000000000000000
         Size.Width = 42.000000000000000000
@@ -1052,7 +1052,7 @@ object frmMain: TfrmMain
         Size.PlatformDefault = False
       end
       object Rectangle1: TRectangle
-        Position.X = 321.000000000000000000
+        Position.X = 315.000000000000000000
         Position.Y = 8.000000000000000000
         Size.Width = 3.000000000000000000
         Size.Height = 34.000000000000000000
@@ -1060,7 +1060,7 @@ object frmMain: TfrmMain
       end
       object btnGeneratePython: TSpeedButton
         Hint = 'Generate a Python Script'
-        Position.X = 333.000000000000000000
+        Position.X = 366.000000000000000000
         Position.Y = 7.000000000000000000
         Size.Width = 42.000000000000000000
         Size.Height = 38.000000000000000000
@@ -1157,7 +1157,7 @@ object frmMain: TfrmMain
       end
       object btnGenerateMetaScript: TSpeedButton
         Hint = 'Generate a metadata block describing this panel'
-        Position.X = 379.000000000000000000
+        Position.X = 410.000000000000000000
         Position.Y = 7.000000000000000000
         Size.Width = 42.000000000000000000
         Size.Height = 38.000000000000000000
@@ -1169,7 +1169,7 @@ object frmMain: TfrmMain
       end
       object btnModelChecker: TSpeedButton
         Hint = 'Check the model'
-        Position.X = 268.000000000000000000
+        Position.X = 327.000000000000000000
         Position.Y = 7.000000000000000000
         Size.Width = 42.000000000000000000
         Size.Height = 38.000000000000000000
@@ -1428,6 +1428,49 @@ object frmMain: TfrmMain
               FileName = 
                 'D:\Documents\Embarcadero\Studio\Projects\FMX\IridiumSimulator_De' +
                 'lphi13\Images\Realtime_64px_Grey.png'
+            end>
+          HitTest = False
+          Position.X = 8.000000000000000000
+          Position.Y = 9.000000000000000000
+          Size.Width = 24.000000000000000000
+          Size.Height = 24.000000000000000000
+          Size.PlatformDefault = False
+        end
+      end
+      object btnStochastic: TSpeedButton
+        Hint = 'Stochastic (Gillespie) simulation'
+        Position.X = 267.000000000000000000
+        Position.Y = 7.000000000000000000
+        Size.Width = 42.000000000000000000
+        Size.Height = 38.000000000000000000
+        Size.PlatformDefault = False
+        ParentShowHint = False
+        ShowHint = True
+        OnClick = btnStochasticClick
+        object Image7: TImage
+          MultiResBitmap.Height = 50
+          MultiResBitmap.Width = 50
+          MultiResBitmap.TransparentColor = 16711935
+          MultiResBitmap = <
+            item
+              Width = 50
+              Height = 50
+              PNG = {
+                89504E470D0A1A0A0000000D49484452000000320000003208060000001E3F88
+                B10000000473424954080808087C08648800000167494441546881ED9951B283
+                200C45B5D305B314766CBFE8502B707349626A3DBFEF8139908B325D969B58AC
+                9E0FCB396FBDBFA794E87ADC4446120556C6450495283032E62252898254C654
+                8495284864CC44D0606B1D002622D2E23464D445D8A266655445D876D268B387
+                B8DA06334594B1A355EF3D434DA487E4F46165CC4598971B23639A1134D848DB
+                1D518F73FD68644164C289D445D72BDE9229FFE31276947DB12DA9239EE8A41A
+                CCDC37467C895808ECE7B610FA682D4B89D9E78CC60CC36409BA33C8A9152AEC
+                47A0EF9166D85B03348BC9396FECCB704F7747524AAB46309939A41FA16EAD25
+                9161BEA4C36584BD0E4019618B90B6D44F5CAC66192D4AB8D63A02D9D9F02268
+                7BAA89EC8F6A8D9BA1640ED5B04B1FAE393E7C6BA15C4644D45A921B9B37F08E
+                F4AEA111B84C6BFD9FC8CC19EF8128ECD18AAF716B2DEBC3E13219E9B656B423
+                B6C7A93BA299B9B748E420239CB623DA0B47FDC23ACBAFEFFE0DC20B1372D989
+                8A731E150000000049454E44AE426082}
+              FileName = 'D:\Downloads\output-onlinepngtools (1).png'
             end>
           HitTest = False
           Position.X = 8.000000000000000000
@@ -1811,14 +1854,14 @@ object frmMain: TfrmMain
       Text = 'Edit'
       object mnuEditUndo: TMenuItem
         Locked = True
-        Text = 'Undo'
         ShortCut = 16474
+        Text = 'Undo'
         OnClick = mnuEditUndoClick
       end
       object mnuEditRedo: TMenuItem
         Locked = True
-        Text = 'Redo'
         ShortCut = 16473
+        Text = 'Redo'
         OnClick = mnuEditRedoClick
       end
       object mnuEditSep1: TMenuItem
@@ -1827,20 +1870,20 @@ object frmMain: TfrmMain
       end
       object mnuEditCut: TMenuItem
         Locked = True
-        Text = 'Cut'
         ShortCut = 16472
+        Text = 'Cut'
         OnClick = mnuEditCutClick
       end
       object mnuEditCopy: TMenuItem
         Locked = True
-        Text = 'Copy'
         ShortCut = 16451
+        Text = 'Copy'
         OnClick = mnuEditCopyClick
       end
       object mnuEditPaste: TMenuItem
         Locked = True
-        Text = 'Paste'
         ShortCut = 16470
+        Text = 'Paste'
         OnClick = mnuEditPasteClick
       end
       object mnuEditSep2: TMenuItem
@@ -1849,8 +1892,8 @@ object frmMain: TfrmMain
       end
       object mnuEditSelectAll: TMenuItem
         Locked = True
-        Text = 'Select All'
         ShortCut = 16449
+        Text = 'Select All'
         OnClick = mnuEditSelectAllClick
       end
     end

@@ -1224,7 +1224,9 @@ begin
   SetLength(Result, Length(Parts));
   for I := 0 to High(Parts) do
   begin
-    if not TryStrToFloat(Parts[I].Trim, V) then
+    { Invariant: the list is comma-separated, so ',' cannot also be a
+      decimal separator here. }
+    if not TryStrToFloat(Parts[I].Trim, V, TFormatSettings.Invariant) then
     begin
       SetLength(Result, 0);
       Exit;
@@ -1244,8 +1246,8 @@ begin
 
     srmLinear:
     begin
-      VStart := strtofloat (edtScanStart.Text); // has already been valided
-      VEnd   := strtofloat (edtScanEnd.Text);
+      VStart := StrToFloat(edtScanStart.Text, TFormatSettings.Invariant); // has already been valided
+      VEnd   := StrToFloat(edtScanEnd.Text, TFormatSettings.Invariant);
       N      := strtoint (edtScanNPoints.Text);
       if N < 2 then Exit;
       SetLength(Result, N);
@@ -1256,8 +1258,8 @@ begin
 
     srmLog:
     begin
-      VStart := strtofloat (edtScanStart.Text);
-      VEnd   := strtofloat (edtScanEnd.Text);
+      VStart := StrToFloat(edtScanStart.Text, TFormatSettings.Invariant);
+      VEnd   := StrToFloat(edtScanEnd.Text, TFormatSettings.Invariant);
       N      := strtoint(edtScanNPoints.Text);
       if (N < 2) or (VStart <= 0) or (VEnd <= 0) then Exit;
       SetLength(Result, N);
@@ -1445,9 +1447,11 @@ begin
   { ── 2. Gather settings ── }
   ParamName  := cbParameter.Items[cbParameter.ItemIndex];
   Measure    := ActiveOutputMeasure;
-  TStart     := strtofloat (edtTimeStart.Text);
-  TEnd       := strtofloat (edtTimeEnd.Text);
-  SampleTime := strtofloat (edtSampleTime.Text);
+  { The edit boxes on this panel are invariant ('.') throughout: CheckNumberKeys
+    only lets '.' be typed, and LoadMetadata / SaveSettings use Invariant. }
+  TStart     := StrToFloat(edtTimeStart.Text, TFormatSettings.Invariant);
+  TEnd       := StrToFloat(edtTimeEnd.Text, TFormatSettings.Invariant);
+  SampleTime := StrToFloat(edtSampleTime.Text, TFormatSettings.Invariant);
   NSimPoints := Max(2, strtoint (edtNumPoints.Text));
 
   { The sample time only means anything for the endpoint measure, and it has to
@@ -1460,13 +1464,13 @@ begin
     if SampleTime > TEnd then
     begin
       TEnd := SampleTime;
-      edtTimeEnd.Text := FloatToStr(TEnd);
+      edtTimeEnd.Text := FloatToStr(TEnd, TFormatSettings.Invariant);
     end;
     if SampleTime < TStart then
     begin
       ShowMessage(Format('Sample time (%g) is less than the simulation ' +
         'start time (%g). Choose a sample time within the simulation interval.',
-        [SampleTime, TStart]));
+        [SampleTime, TStart], TFormatSettings.Invariant));
       Exit;
     end;
   end;
@@ -1743,7 +1747,7 @@ end;
 procedure TFrameParameterScan.edtSampleTimeExit(Sender: TObject);
 var Value, TEnd : Double;
 begin
- if not TryStrToFloat(edtSampleTime.Text.Trim, Value) then
+ if not TryStrToFloat(edtSampleTime.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Sample time value not entered correctly');
      edtSampleTime.SetFocus;
@@ -1752,8 +1756,8 @@ begin
 
  { Sampling past the end of the run is a request for a longer run, so push the
    end time out to match rather than silently sampling the last point. }
- if TryStrToFloat(edtTimeEnd.Text.Trim, TEnd) and (Value > TEnd) then
-    edtTimeEnd.Text := FloatToStr(Value);
+ if TryStrToFloat(edtTimeEnd.Text.Trim, TEnd, TFormatSettings.Invariant) and (Value > TEnd) then
+    edtTimeEnd.Text := FloatToStr(Value, TFormatSettings.Invariant);
 end;
 
 procedure TFrameParameterScan.edtSampleTimeKeyDown(Sender: TObject;
@@ -1765,7 +1769,7 @@ end;
 procedure TFrameParameterScan.edtScanEndExit(Sender: TObject);
 var Value : Double;
 begin
- if not TryStrToFloat(edtScanEnd.Text.Trim, Value) then
+ if not TryStrToFloat(edtScanEnd.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Scan time end number not entered correctly');
      edtScanEnd.SetFocus;
@@ -1797,7 +1801,7 @@ end;
 procedure TFrameParameterScan.edtScanStartExit(Sender: TObject);
 var Value : Double;
 begin
- if not TryStrToFloat(edtScanStart.Text.Trim, Value) then
+ if not TryStrToFloat(edtScanStart.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Scan time start number not entered correctly');
      edtScanStart.SetFocus;
@@ -1813,7 +1817,7 @@ end;
 procedure TFrameParameterScan.edtTimeEndExit(Sender: TObject);
 var Value : Double;
 begin
- if not TryStrToFloat(edtTimeEnd.Text.Trim, Value) then
+ if not TryStrToFloat(edtTimeEnd.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Time end number not entered correctly');
      edtTimeEnd.SetFocus;
@@ -1829,7 +1833,7 @@ end;
 procedure TFrameParameterScan.edtTimeStartExit(Sender: TObject);
 var Value : Double;
 begin
- if not TryStrToFloat(edtTimeStart.Text.Trim, Value) then
+ if not TryStrToFloat(edtTimeStart.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Time start number not entered correctly');
      edtTimeStart.SetFocus;
@@ -2024,14 +2028,14 @@ begin
     SB.AppendLine;
 
     { ── Model ────────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Model ─────────────────────────────────────────────');
+    SB.AppendLine('# -- Model ---------------------------------------------');
     SB.AppendLine('r = te.loada(r"""');
     SB.AppendLine(AntimonyText.TrimRight);
     SB.AppendLine('""")');
     SB.AppendLine;
 
     { ── Selection ────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Selection ─────────────────────────────────────────');
+    SB.AppendLine('# -- Selection -----------------------------------------');
     SB.Append('selection = [''time''');
     for I := 0 to High(FSelectedObsNames) do
     begin
@@ -2043,14 +2047,14 @@ begin
     SB.AppendLine;
 
     { ── Time course settings ─────────────────────────────────────────────── }
-    SB.AppendLine('# ── Time course settings ──────────────────────────────');
+    SB.AppendLine('# -- Time course settings ------------------------------');
     SB.AppendLine('time_start = ' + edtTimeStart.Text);
     SB.AppendLine('time_end   = ' + edtTimeEnd.Text);
     SB.AppendLine('num_points = ' + edtNumPoints.Text);
     SB.AppendLine;
 
     { ── Scan parameter and range ─────────────────────────────────────────── }
-    SB.AppendLine('# ── Scan parameter and range ──────────────────────────');
+    SB.AppendLine('# -- Scan parameter and range --------------------------');
     SB.AppendLine('scan_param = ''' + ScanParam + '''');
     case RangeMode of
       srmLinear:
@@ -2131,7 +2135,7 @@ begin
       end;
     end;
     { ── Scan loop (varies by output measure) ─────────────────────────────── }
-    SB.AppendLine('# ── Scan ──────────────────────────────────────────────');
+    SB.AppendLine('# -- Scan ----------------------------------------------');
 
     case Measure of
       omTimeCourseOverlay:

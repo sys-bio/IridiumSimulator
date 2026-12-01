@@ -1,7 +1,37 @@
-# Recording simulation experiments in an Antimony file
+﻿# Recording simulation experiments in an Antimony file
 
 **A user's guide**
 Version 1.0 · 9 August 2026
+
+---
+
+## Contents
+
+1. [What this is for](#1-what-this-is-for)
+2. [Five minutes to your first experiment](#2-five-minutes-to-your-first-experiment)
+3. [Writing it down](#3-writing-it-down)
+4. [Connecting commands together](#4-connecting-commands-together)
+5. [`@meta` — describing the work](#5-meta--describing-the-work)
+6. [`@simulate` — running a time course](#6-simulate--running-a-time-course)
+7. [`@plot` — drawing it](#7-plot--drawing-it)
+8. [`@output` — writing the numbers out](#8-output--writing-the-numbers-out)
+9. [`@scan` — sweeping a parameter](#9-scan--sweeping-a-parameter)
+10. [`@steadystate` — solving for the resting state](#10-steadystate--solving-for-the-resting-state)
+11. [Recipes](#11-recipes)
+    - [Two conditions on one plot](#two-conditions-on-one-plot)
+    - [How does the peak depend on a parameter?](#how-does-the-peak-depend-on-a-parameter)
+    - [A family of trajectories](#a-family-of-trajectories)
+    - [A dose response](#a-dose-response)
+    - [A publication figure](#a-publication-figure)
+    - [The same figure, sized for a talk](#the-same-figure-sized-for-a-talk)
+    - [Data with its provenance attached](#data-with-its-provenance-attached)
+    - [Everything together](#everything-together)
+12. [Where files are written](#12-where-files-are-written)
+13. [When something is wrong](#13-when-something-is-wrong)
+14. [What it deliberately does not do](#14-what-it-deliberately-does-not-do)
+15. [Python and SED-ML Export](#15-python-and-sed-ml-export)
+
+[Appendix: everything at a glance](#appendix-everything-at-a-glance)
 
 ---
 
@@ -984,7 +1014,7 @@ rather than guessing.
 
 ---
 
-## 15. Getting out again
+## 15. Python and SED-ML Export
 
 The experiment can be exported:
 

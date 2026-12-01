@@ -9,7 +9,6 @@
         <TargetedPlatforms>135171</TargetedPlatforms>
         <AppType>Application</AppType>
         <MainSource>IridiumSimulator.dpr</MainSource>
-        <ProjectName Condition="'$(ProjectName)'==''">IridiumSimulator</ProjectName>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
         <Base>true</Base>
@@ -260,6 +259,7 @@
         <DCCReference Include="uMetaExperiments.pas"/>
         <DCCReference Include="uMetaSelector.pas"/>
         <DCCReference Include="uMetaSetValues.pas"/>
+        <DCCReference Include="uAsciiExport.pas"/>
         <DCCReference Include="uMetaOutput.pas"/>
         <DCCReference Include="uFrameMetadata.pas">
             <Form>FrameMetadata</Form>
@@ -490,12 +490,6 @@
                 <DeployFile LocalName="Win64\Debug\IridiumSimulator.exe" Configuration="Debug" Class="ProjectOutput">
                     <Platform Name="Win64">
                         <RemoteName>IridiumSimulator.exe</RemoteName>
-                        <Overwrite>true</Overwrite>
-                    </Platform>
-                </DeployFile>
-                <DeployFile LocalName="Win64\Debug\IridiumSimulator.rsm" Configuration="Debug" Class="DebugSymbols">
-                    <Platform Name="Win64">
-                        <RemoteName>IridiumSimulator.rsm</RemoteName>
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>

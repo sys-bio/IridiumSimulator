@@ -129,6 +129,31 @@ type
     procedure PlotAddSeries(ASeries: TObject);
     procedure PlotRedraw;
 
+    { The palette colour the shell has assigned to an observable, allocating
+      one if this is the first time the name has been seen. Colour is keyed to
+      the NAME, not to a slot in the selection, so an observable keeps its
+      colour as others are toggled on and off — and so a stochastic ensemble
+      of S1 draws in the same colour as the deterministic S1 it is being
+      compared against. }
+    function  PlotColorForName(const AName: string): TAlphaColor;
+
+    { Make the skEnsemble series look like the groups they are:
+
+        * alpha and line width set to AAlpha / AWidth, RGB left alone so a
+          colour the user chose in the plot editor survives;
+        * one legend entry per observable -- the first series of each name
+          shows, the rest are drawn but not listed.
+
+      Both are properties of the ensemble THIS run produced, and both are
+      things the styling snapshot restores from the PREVIOUS one. A group is
+      saved as a single entry and that entry is applied to every member, so
+      after a restore all hundred trajectories carry the first one's
+      showInLegend (a legend with a hundred identical rows) and whatever
+      alpha the last ensemble happened to have (a single run inheriting a
+      hundred-run fade, and vanishing). Hence: call this AFTER
+      PlotEndRebuild, not before. }
+    procedure PlotStyleEnsembleGroups(AAlpha: Byte; AWidth: Single);
+
     { Set the x-axis title. PlotData sets it from the X column automatically;
       the manual PlotAddSeries path (e.g. a parameter scan's time-course
       overlay) has no X column to infer from and must set it explicitly. }

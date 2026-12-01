@@ -114,6 +114,17 @@ type
     btnConfigIntegrator: TSpeedButton;
     SkSvgConfig: TSkSvg;
     chkReplaceValues: TCheckBox;
+    gbStochastic: TGroupBox;
+    lblRepeats: TLabel;
+    edtRepeats: TNumberBox;
+    chkOnGrid: TCheckBox;
+    chkRandomSeed: TCheckBox;
+    edtSeed: TNumberBox;
+    chkShowTrajectories: TCheckBox;
+    chkShowMean: TCheckBox;
+    chkShowSDBand: TCheckBox;
+    pbEnsemble: TProgressBar;
+    btnCancelEnsemble: TButton;
     procedure btnSimulateClick(Sender: TObject);
     procedure btnResetClick(Sender: TObject);
     procedure btnSliders1Click(Sender: TObject);
@@ -125,6 +136,12 @@ type
     procedure cmbFilterChange(Sender: TObject);
     procedure btnConfigIntegratorClick(Sender: TObject);
     procedure chkReplaceValuesChange(Sender: TObject);
+    procedure chkOnGridChange(Sender: TObject);
+    procedure chkRandomSeedChange(Sender: TObject);
+    procedure chkShowMeanChange(Sender: TObject);
+    procedure chkShowSDBandChange(Sender: TObject);
+    procedure edtRepeatsChangeTracking(Sender: TObject);
+    procedure btnCancelEnsembleClick(Sender: TObject);
   private
     FContext:            IAnalysisContext;
     FLastData:           T2DMatrix;
@@ -203,6 +220,47 @@ type
       the warning appears once rather than on every Simulate. }
     FWarnedMultiPlot: string;
 
+    { ── stochastic mode ────────────────────────────────────────────────
+      See specification_stochastic_simulation.md. Stochastic simulation is
+      a MODE of this panel rather than a panel of its own, because the
+      metadata format models it as '@simulate solver: gillespie' — the same
+      task kind — and because everything except the run itself (time
+      settings, observables, sliders, plot, Text tab, export) is shared. }
+
+    { An ensemble is in flight. Guards re-entry: the run loop pumps
+      Application.ProcessMessages so Cancel stays live, which means slider
+      moves and a second press of Simulate can arrive mid-run. Same lesson
+      the parameter-scan panel already learned. }
+    FRunningEnsemble: Boolean;
+    { Cancel was pressed. Checked once per repeat. }
+    FCancelEnsemble:  Boolean;
+    { Suppress the option OnChange handlers while code sets them. }
+    FSuppressModeUI:  Boolean;
+
+    FOnEnsembleFinished: TNotifyEvent;
+
+    { Deterministic or stochastic. There is no control for this on the panel:
+      the toolbar's Time Course and Stochastic buttons are the switch, which
+      is why SetStochastic is public and is the only way in. It is still not
+      the authority on the mode -- ApplyIntegratorForMode pushes it at
+      RoadRunner, and the integrator is what actually decides how a run is
+      computed. This field only records what to push. }
+    FStochastic:      Boolean;
+
+    { The last ensemble, retained so that toggling an observable re-draws it
+      rather than collapsing it to a single curve. Owned here: unlike
+      FLastData, which is handed out through GetOutputData, nothing else ever
+      sees these, so this frame frees them. }
+    FEnsemble:        TArray<T2DMatrix>;
+    FEnsembleMean:    T2DMatrix;
+    FEnsembleSD:      T2DMatrix;
+    FHasEnsemble:     Boolean;
+
+    { Non-integer populations already warned about for the model currently
+      loaded, so the warning appears once rather than on every run. Cleared
+      by SessionModelReloaded, which is what makes it "per model". }
+    FWarnedDiscrete: Boolean;
+
     { IMetaOutputProvider — what this panel could satisfy an @output from.
       The Write button itself lives on the shell's notice bar: writing a
       file is not part of setting up a run, and these panels are for
@@ -231,6 +289,35 @@ type
     procedure ApplyPlotMetadata;
 
     function  RunSimulation: Boolean;
+
+    { ── stochastic mode ──────────────────────────────────────────────── }
+    function  IsStochastic: Boolean;
+    procedure ClearEnsemble;
+    { Push the mode at RoadRunner. The integrator IS the mode — the panel
+      deliberately keeps no second notion of it that could disagree with
+      the engine (and with the integrator-config dialog, which is a view
+      onto the same thing). }
+    procedure ApplyIntegratorForMode;
+    { Enable/disable the stochastic options against each other: statistics
+      need a grid, a single run has no statistics. }
+    procedure UpdateStochasticControls;
+    { Shrink or grow gbStochastic to fit whichever of its controls are
+      currently showing. Call after anything that changes their visibility. }
+    procedure SizeStochasticGroup;
+    function  RunStochastic: Boolean;
+    { One repeat. Nil if the engine failed or the run was cancelled. }
+    function  RunOneTrajectory(ATimeStart, ATimeEnd: Double;
+                               ANPoints: Integer): T2DMatrix;
+    procedure PlotEnsemble(const ATrajectories: TArray<T2DMatrix>;
+                           AMean, ASD: T2DMatrix;
+                           const AXName: string;
+                           const AYNames: TArray<string>);
+    { Warn once per model about species whose initial amounts are not whole
+      molecules — Gillespie counts molecules, so a concentration-based model
+      in a compartment of volume <> 1 gives answers that are quietly wrong
+      rather than refused. }
+    procedure WarnIfNotDiscrete;
+
     procedure OnSliderChanged(Sender: TObject;
                               const ASliderString: string;
                               const AValue: Single);
@@ -272,6 +359,29 @@ type
     procedure UpdateContentHeight;
     procedure DoScrollResize(Sender: TObject);
   public
+    { Switch the panel between deterministic and stochastic. Public because
+      the shell has a toolbar button for it; it does everything the combo's
+      own OnChange does, so the two cannot diverge. Never computes — like
+      every other way of setting this panel up, the user still presses
+      Simulate. }
+    procedure SetStochastic(AOn: Boolean);
+
+    { True while an ensemble is mid-flight. The run loop pumps
+      Application.ProcessMessages so Cancel stays responsive, which means the
+      application can be asked to CLOSE from inside the loop -- and teardown
+      frees the RoadRunner instance the next repeat is about to call into.
+      The shell must therefore ask, and wait, before closing. }
+    function  IsRunningEnsemble: Boolean;
+
+    { Ask the current ensemble to stop at the end of the repeat in flight.
+      Returns immediately; use OnEnsembleFinished to learn when it has. }
+    procedure RequestCancelEnsemble;
+
+    { Fired once, from the run loop's own finally, when an ensemble stops for
+      any reason. The shell uses it to resume a close it had to refuse. }
+    property OnEnsembleFinished: TNotifyEvent
+      read FOnEnsembleFinished write FOnEnsembleFinished;
+
     constructor Create(AOwner: TComponent); override;
     destructor  Destroy; override;
 
@@ -304,10 +414,59 @@ implementation
 uses
   System.IOUtils,
   uRoadRunner, uRRList, uAntimonyAPI, uCommonTypes, ufConfigureCVODE,
+  uPlotSeries,           { TPlotSeries, skEnsemble }
   uMetaSymbolProvider;   { CanonicalModelName: '[A]' <-> 'A' }
 
 const
   TIME_COLUMN_LABEL = 'time';
+
+{ ── gbStochastic layout ──────────────────────────────────────────────────
+  Every number describing the stochastic group box's geometry lives HERE, in
+  one block, and nowhere else. They were originally two procedure-local const
+  blocks ninety lines apart, which is precisely the wrong place for the one
+  thing a future port has to find.
+
+  These MUST agree with uFrameTimeCourse.fmx. The panel is drawn from the
+  .fmx; this block only says which rows exist and where they end, so that
+  SizeStochasticGroup can compute a height WITHOUT measuring the live
+  controls -- measuring made the box grow a little on every Simulate, because
+  the output of one call became part of the input to the next.
+
+      y=22   Repeats: [   ]   [x] Fixed grid
+      y=48   [x] Random seed  [ seed ]        seed box hidden when random
+      y=73   [x] Show individual trajectories
+      y=98   [ ] Show mean    [ ] Show +/- SD both hidden when off-grid
+      y=121  [=== progress ===]  [Cancel]     only while a run is running
+
+  PORTING TO macOS: the row bottoms below are Windows metrics, taken from the
+  .fmx (checkbox 21 high, button 24). macOS styles render taller, so the true
+  bottom of a row sits a few pixels lower there. GB_BOTTOM_MARGIN is what
+  absorbs that and is the ONE number to raise -- nothing else here is
+  platform-dependent, and GB_MAX_H is derived from it so raising it cannot
+  silently hit the clamp. }
+
+  { Bottom edge of each row that can be the last one showing. }
+  GB_ROW_TRAJ_BOTTOM  =  94;   { 'Show individual trajectories', 73 + 21 }
+  GB_ROW_STATS_BOTTOM = 119;   { the mean / +/- SD row,          98 + 21 }
+
+  { The progress row: designed positions, and the button is the taller of the
+    two, so it is what sets the row's bottom. }
+  GB_Y_CANCEL         = 121;
+  GB_Y_PROGRESS       = 125;
+  GB_CANCEL_H         =  24;
+  GB_ROW_PROG_BOTTOM  = GB_Y_CANCEL + GB_CANCEL_H;
+
+  { How far the progress row slides up when the statistics row is hidden --
+    derived, so the row's movement and the box's height cannot disagree. }
+  GB_STAT_ROW_H       = GB_ROW_STATS_BOTTOM - GB_ROW_TRAJ_BOTTOM;
+
+  { Clearance between the lowest control and the group box's own frame, and
+    the macOS allowance. See the porting note above. }
+  GB_BOTTOM_MARGIN    = 12;
+
+  { Belt and braces: if this block and the .fmx ever drift apart, the box gets
+    a slightly wrong height once rather than growing without limit. }
+  GB_MAX_H            = GB_ROW_PROG_BOTTOM + GB_BOTTOM_MARGIN + 8;
 
   CATEGORY_LABELS: array[TObservableCategory] of string = (
     'Floating Species',
@@ -376,6 +535,11 @@ begin
   cmbFilter.ItemIndex := 1;
   FFirstPopulation := True;
 
+  { Deterministic to start with, so the stochastic group is hidden and the
+    panel looks exactly as it always did until the toolbar says otherwise. }
+  FStochastic := False;
+  UpdateStochasticControls;
+
   { After the selector has been placed, so its row counts towards the height. }
   UpdateContentHeight;
 end;
@@ -437,6 +601,7 @@ destructor TFrameTimeCourse.Destroy;
 var
   Cat: TObservableCategory;
 begin
+  ClearEnsemble;
   FSelectedYNames.Free;
   FSelector.Free;
   FUserYNames.Free;
@@ -1010,7 +1175,16 @@ procedure TFrameTimeCourse.SessionModelReloaded(Sender: TObject;
 begin
   { Any cached data is from a pre-reload run; treat as invalid. }
   FHasData := False;
+  ClearEnsemble;
   PopulateAxisSelectors;
+
+  { A different model may well be written in concentrations even if the last
+    one was not, so the discrete-population warning is due again. }
+  FWarnedDiscrete := False;
+
+  { The rebuilt engine comes back on its default integrator, which is not
+    necessarily the mode the panel is showing. }
+  ApplyIntegratorForMode;
 
   { A reload rebuilt the engine from the model text, so the selected
     experiment's 'set:' values are no longer in it — and the restore data
@@ -1536,7 +1710,21 @@ end;
 procedure TFrameTimeCourse.DoPlotSelectionChanged(Sender: TObject);
 begin
   if FSuppressPlotUpdate then Exit;
-  if (FContext = nil) or (not FHasData) then Exit;
+  if FContext = nil then Exit;
+
+  { An ensemble is redrawn from the retained trajectories. Serving it from
+    FLastData instead would collapse a hundred curves into one, which looks
+    like the observable being toggled off rather than the plot being
+    refreshed. A run still in flight redraws when it finishes. }
+  if FHasEnsemble then
+  begin
+    if not FRunningEnsemble then
+      PlotEnsemble(FEnsemble, FEnsembleMean, FEnsembleSD,
+                   GetSelectedXAxisName, GetSelectedYAxisNames);
+    Exit;
+  end;
+
+  if not FHasData then Exit;
 
   { If the user added an observable that wasn't in the last simulation's
     selection list, the cached matrix has no column for it. Re-run rather
@@ -1692,6 +1880,722 @@ begin
                                          FContext.Session.GetTunableValues);
 end;
 
+{ ══ stochastic mode ═══════════════════════════════════════════════════════
+
+  Design and evidence: specification_stochastic_simulation.md. Two facts from
+  there govern everything below, and both were measured against roadrunner
+  2.9.2 rather than assumed:
+
+  * A repeated gillespie call CONTINUES from the state the previous one left.
+    Without a reset before each repeat, trajectory 2 starts where trajectory 1
+    stopped and the ensemble collapses to flat zeros within a few runs. The
+    reset is what makes an ensemble an ensemble.
+  * The library's own gillespieMean*/gillespieMeanSD* entry points are
+    unusable (they access-violate, or return all-zero species columns) and the
+    bindings guard them off. Mean and SD are therefore computed here.        }
+
+function TFrameTimeCourse.IsStochastic: Boolean;
+begin
+  Result := FStochastic;
+end;
+
+{ The integrator IS the mode. The panel deliberately keeps no second notion of
+  it: the integrator-config dialog is a view onto the same engine setting, and
+  two independent records of one fact drift apart. }
+procedure TFrameTimeCourse.ApplyIntegratorForMode;
+begin
+  if (FContext = nil) or (not FContext.Session.IsLoaded) then Exit;
+
+  try
+    if IsStochastic then
+      FContext.Session.RoadRunner.setIntegrator('gillespie')
+    else
+      FContext.Session.RoadRunner.setIntegrator('cvode');
+  except
+    on E: Exception do
+      ShowMessage('Could not select the requested integrator: ' + E.Message);
+  end;
+end;
+
+{ The options constrain one another, and the constraints are shown rather than
+  silently applied. An off-grid ensemble has trajectories with different time
+  points, and different NUMBERS of time points, so there is nothing to average
+  across — the statistics boxes are disabled, not quietly ignored. A user who
+  ticks "show mean" and gets no mean has been lied to. }
+{ Options that do not apply are HIDDEN, never greyed out. A disabled control
+  tells the user they cannot have something without telling them how to get
+  it — they are left hunting for the switch that would wake it up. A control
+  that is simply absent until it becomes meaningful asks no such question, and
+  its appearing is itself the feedback that the thing they just ticked mattered.
+
+  So there are no Enabled := False lines in here, and adding one is a change of
+  policy rather than a tweak. Note in particular that chkOnGrid must stay
+  live: if it were locked while the statistics boxes were ticked, hiding those
+  boxes would leave a disabled checkbox as the only route back. }
+procedure TFrameTimeCourse.UpdateStochasticControls;
+{ Geometry comes from the gbStochastic layout block at the top of the
+  implementation section -- see the porting note there. The statistics
+  options share ONE row, so hiding them reclaims a single row height and the
+  progress row below slides up by exactly that much. }
+var
+  Stoch:    Boolean;
+  CanStat:  Boolean;
+  Drop:     Single;
+begin
+  Stoch := IsStochastic;
+
+  if gbStochastic.Visible <> Stoch then
+  begin
+    gbStochastic.Visible := Stoch;
+    { A group box appearing or disappearing changes how tall the panel is. }
+    UpdateContentHeight;
+  end;
+
+  if not Stoch then Exit;
+
+  { Visibility hangs on ONE condition, the grid switch, and deliberately not
+    also on the repeat count. Two conditions is the greying-out problem in a
+    new costume: the boxes stay absent while the user toggles the only switch
+    that looks relevant, and nothing says the other half is the repeat count.
+
+    The grid is the condition that belongs here because it is the one that
+    makes the statistics IMPOSSIBLE — off the grid every trajectory has its
+    own reaction event times, so there are no common points to average at.
+    A repeat count of 1 makes them merely degenerate, not impossible, and
+    that is handled where it belongs: WantStats in RunStochastic still
+    requires more than one run, so a mean is never computed from a single
+    trajectory. The checkbox hints say so. }
+  CanStat := chkOnGrid.IsChecked;
+
+  chkShowMean.Visible   := CanStat;
+  chkShowSDBand.Visible := CanStat;
+
+  { A seed value is meaningless while the seed is random. }
+  edtSeed.Visible := not chkRandomSeed.IsChecked;
+
+  { Close the gap the hidden rows leave, rather than leaving a hole with the
+    progress bar stranded at the bottom of the box. }
+  if CanStat then
+    Drop := 0
+  else
+    Drop := GB_STAT_ROW_H;
+
+  pbEnsemble.Position.Y        := GB_Y_PROGRESS - Drop;
+  btnCancelEnsemble.Position.Y := GB_Y_CANCEL   - Drop;
+
+  SizeStochasticGroup;
+
+  { With nothing else drawn there would be an empty plot, so the trajectories
+    are forced back on. }
+  if not (chkShowTrajectories.IsChecked or
+          (CanStat and (chkShowMean.IsChecked or chkShowSDBand.IsChecked))) then
+  begin
+    FSuppressModeUI := True;
+    try
+      chkShowTrajectories.IsChecked := True;
+    finally
+      FSuppressModeUI := False;
+    end;
+  end;
+end;
+
+{ Fit the group box to what is actually showing, rather than to a designed
+  height that reserves room for everything.
+
+  The progress bar and Cancel button are the lowest controls in the box and
+  are visible only WHILE a run is in flight -- so a fixed height left a band
+  of empty space under the last checkbox almost all the time. Measuring means
+  the box also shrinks when the statistics row is hidden, and grows for the
+  progress row exactly when there is a run to report, without any of that
+  being spelled out here. Add a control to the box and it is accounted for;
+  nothing needs updating. }
+procedure TFrameTimeCourse.SizeStochasticGroup;
+{ A pure function of WHICH ROWS ARE VISIBLE. It reads no live geometry: an
+  earlier version measured the children and set the box's height from the
+  result, and the panel grew on every Simulate because the output of one call
+  fed the next. All the numbers are in the gbStochastic layout block at the
+  top of the implementation section. }
+var
+  H: Single;
+begin
+  if chkShowMean.Visible then
+    H := GB_ROW_STATS_BOTTOM
+  else
+    H := GB_ROW_TRAJ_BOTTOM;
+
+  { The progress row is below both, and slides up when the statistics row is
+    hidden -- by exactly the amount UpdateStochasticControls moved it. }
+  if pbEnsemble.Visible or btnCancelEnsemble.Visible then
+  begin
+    H := GB_ROW_PROG_BOTTOM;
+    if not chkShowMean.Visible then
+      H := H - GB_STAT_ROW_H;
+  end;
+
+  H := H + GB_BOTTOM_MARGIN;
+  if H > GB_MAX_H then H := GB_MAX_H;
+
+  if gbStochastic.Height <> H then
+  begin
+    gbStochastic.Height := H;
+    { The box is Top-aligned in the panel's content, so its height is part of
+      how far the panel scrolls. }
+    UpdateContentHeight;
+  end;
+end;
+
+{ The only way the mode changes. Both toolbar buttons come through here --
+  Stochastic with True, Time Course with False -- so there is one path to
+  keep correct rather than two.
+
+  Re-entering the same mode is not a no-op: the panel may never have been
+  shown, so the group box still needs laying out, and a reload may have
+  rebuilt the engine on its default integrator since last time. It does not
+  compute, in keeping with everything else that sets this panel up. }
+procedure TFrameTimeCourse.SetStochastic(AOn: Boolean);
+var
+  Changed: Boolean;
+begin
+  Changed     := FStochastic <> AOn;
+  FStochastic := AOn;
+
+  UpdateStochasticControls;
+  ApplyIntegratorForMode;
+
+  { The mode is also the panel's headline, since there is no longer a
+    dropdown saying which one is in force. }
+  if AOn then
+    Label7.Text := 'Stochastic Simulation'
+  else
+    Label7.Text := 'Time Course Simulation';
+
+  { A stochastic drag would launch an ensemble per slider pixel. Steady state
+    uses the same setting for the same reason. }
+  if FContext <> nil then
+    FContext.SliderContainer.ReleaseOnlyMode := AOn;
+
+  if not Changed then Exit;
+
+  { The two modes produce different-shaped results, so anything cached no
+    longer describes what this panel would draw. }
+  FHasData := False;
+  ClearEnsemble;
+
+  if AOn then
+    WarnIfNotDiscrete;
+end;
+
+procedure TFrameTimeCourse.chkOnGridChange(Sender: TObject);
+begin
+  if FSuppressModeUI then Exit;
+  UpdateStochasticControls;
+end;
+
+procedure TFrameTimeCourse.chkRandomSeedChange(Sender: TObject);
+begin
+  if FSuppressModeUI then Exit;
+  UpdateStochasticControls;
+end;
+
+procedure TFrameTimeCourse.chkShowMeanChange(Sender: TObject);
+begin
+  if FSuppressModeUI then Exit;
+  UpdateStochasticControls;
+end;
+
+procedure TFrameTimeCourse.chkShowSDBandChange(Sender: TObject);
+begin
+  if FSuppressModeUI then Exit;
+  UpdateStochasticControls;
+end;
+
+procedure TFrameTimeCourse.edtRepeatsChangeTracking(Sender: TObject);
+begin
+  if FSuppressModeUI then Exit;
+  UpdateStochasticControls;
+end;
+
+procedure TFrameTimeCourse.btnCancelEnsembleClick(Sender: TObject);
+begin
+  RequestCancelEnsemble;
+end;
+
+function TFrameTimeCourse.IsRunningEnsemble: Boolean;
+begin
+  Result := FRunningEnsemble;
+end;
+
+procedure TFrameTimeCourse.RequestCancelEnsemble;
+begin
+  FCancelEnsemble := True;
+end;
+
+procedure TFrameTimeCourse.ClearEnsemble;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FEnsemble) do
+    FEnsemble[I].Free;
+  FEnsemble := nil;
+
+  FreeAndNil(FEnsembleMean);
+  FreeAndNil(FEnsembleSD);
+  FHasEnsemble := False;
+end;
+
+{ Gillespie counts molecules. A model written in concentrations inside a
+  compartment whose volume is not 1 yields fractional populations, and the
+  answers are then quietly wrong rather than refused — so say so, once, and
+  let the user decide. They may know exactly what they are doing. }
+procedure TFrameTimeCourse.WarnIfNotDiscrete;
+var
+  RR:      TRoadRunner;
+  Names:   TStringList;
+  I:       Integer;
+  V:       Double;
+  Culprit: string;
+  Count:   Integer;
+begin
+  if FContext = nil then Exit;
+  if not FContext.Session.IsLoaded then Exit;
+
+  Culprit := '';
+  Count   := 0;
+  RR      := FContext.Session.RoadRunner;
+
+  Names := RR.getFloatingSpeciesIds;
+  try
+    if Names = nil then Exit;
+    for I := 0 to Names.Count - 1 do
+    begin
+      V := RR.getValue(AnsiString('[' + Names[I] + ']'));
+      if Abs(V - Round(V)) > 1e-9 then
+      begin
+        Inc(Count);
+        if Culprit = '' then
+          Culprit := Names[I];
+      end;
+    end;
+  finally
+    Names.Free;
+  end;
+
+  if Count = 0 then Exit;
+
+  { Once per model: the warning is about how the model is written, so
+    repeating it on every run would only train the user to dismiss it. }
+  if FWarnedDiscrete then Exit;
+  FWarnedDiscrete := True;
+
+  ShowMessage(Format(
+    'Gillespie simulation counts whole molecules, but %d species in this ' +
+    'model start at a value that is not a whole number (for example %s).' +
+    sLineBreak + sLineBreak +
+    'This usually means the model is written in concentrations in a ' +
+    'compartment whose volume is not 1. The simulation will still run, but ' +
+    'the results are molecule counts, not concentrations.',
+    [Count, Culprit]));
+end;
+
+{ One repeat. The reset is the whole point — see the header comment. }
+function TFrameTimeCourse.RunOneTrajectory(ATimeStart, ATimeEnd: Double;
+                                           ANPoints: Integer): T2DMatrix;
+begin
+  Result := nil;
+  if FContext = nil then Exit;
+
+  FContext.Session.RoadRunner.reset;
+
+  if chkOnGrid.IsChecked then
+    Result := FContext.Session.RoadRunner.gillespieOnGridEx(ATimeStart, ATimeEnd,
+                                                            ANPoints)
+  else
+    Result := FContext.Session.RoadRunner.gillespieEx(ATimeStart, ATimeEnd);
+end;
+
+function TFrameTimeCourse.RunStochastic: Boolean;
+var
+  TimeStart, TimeEnd: Double;
+  NPoints, Repeats:   Integer;
+  XName:              string;
+  YNames:             TArray<string>;
+  Selection:          TStringList;
+  I, J, K, N:         Integer;
+  Name:               string;
+  Traj:               T2DMatrix;
+  Runs:               TArray<T2DMatrix>;
+  Sum, SumSq:         TArray<TArray<Double>>;
+  WantStats:          Boolean;
+  Variance:           Double;
+  Completed:          Integer;
+begin
+  Result := False;
+  if FContext = nil then Exit;
+
+  { One ensemble at a time. The loop below pumps messages so Cancel stays
+    live, which means a slider move or a second Simulate can arrive in the
+    middle of it. The parameter-scan panel learned this first. }
+  if FRunningEnsemble then Exit;
+
+  try
+    try
+      if not FContext.Session.EnsureLoaded then
+      begin
+        ShowMessage('Cannot load model: ' + FContext.Session.LastError);
+        Exit;
+      end;
+    except
+      on E: Exception do
+      begin
+        ShowMessage('Model load failed: ' + E.Message);
+        Exit;
+      end;
+    end;
+
+    { A reload rebuilds the engine, which comes back on its default
+      integrator — so the mode has to be re-imposed after it, not before. }
+    ApplyIntegratorForMode;
+
+    XName  := GetSelectedXAxisName;
+    YNames := GetSelectedYAxisNames;
+    if Length(YNames) = 0 then
+    begin
+      ShowMessage('Select at least one variable for the Y axis.');
+      Exit;
+    end;
+
+    TimeStart := edtTimeStart.Value;
+    TimeEnd   := edtTimeEnd.Value;
+    NPoints   := Trunc(edtNumberofPoints.Value);
+    Repeats   := Trunc(edtRepeats.Value);
+    if Repeats < 1 then Repeats := 1;
+
+    WantStats := (Repeats > 1) and chkOnGrid.IsChecked and
+                 (chkShowMean.IsChecked or chkShowSDBand.IsChecked);
+
+    { Same selection machinery as the deterministic path: without it the
+      result carries time + floating species only, silently dropping every
+      other category. }
+    Selection := TStringList.Create;
+    try
+      Selection.CaseSensitive := True;
+      Selection.Add(TIME_COLUMN_LABEL);
+      if (XName <> TIME_COLUMN_LABEL) and (Selection.IndexOf(XName) < 0) then
+        Selection.Add(XName);
+      for I := 0 to High(YNames) do
+      begin
+        Name := YNames[I];
+        if Selection.IndexOf(Name) < 0 then
+          Selection.Add(Name);
+      end;
+      FContext.Session.RoadRunner.setTimeCourseSelectionListEx(Selection);
+    finally
+      Selection.Free;
+    end;
+
+    FContext.Session.RoadRunner.SetTimeStart(TimeStart);
+    FContext.Session.RoadRunner.SetTimeEnd(TimeEnd);
+    FContext.Session.RoadRunner.SetNumberOfPoints(NPoints);
+
+    { Seeding is for REPRODUCIBILITY, not for variation: repeated calls
+      already produce different trajectories on their own (verified — see the
+      spec). So the seed goes in once, before the ensemble. Re-seeding
+      identically before each repeat would produce N identical trajectories. }
+    if not chkRandomSeed.IsChecked then
+      try
+        FContext.Session.RoadRunner.setIntegratorParameterInt('seed',
+          Trunc(edtSeed.Value));
+      except
+        on E: Exception do
+          ShowMessage('Could not set the random seed: ' + E.Message);
+      end;
+
+    ClearEnsemble;
+    FHasData := False;
+
+    FRunningEnsemble := True;
+    FCancelEnsemble  := False;
+    Completed        := 0;
+    pbEnsemble.Min     := 0;
+    pbEnsemble.Max     := Repeats;
+    pbEnsemble.Value   := 0;
+    pbEnsemble.Visible := Repeats > 1;
+    btnCancelEnsemble.Visible := Repeats > 1;
+    SizeStochasticGroup;
+    try
+      SetLength(Runs, 0);
+      Sum   := nil;
+      SumSq := nil;
+
+      for I := 1 to Repeats do
+      begin
+        { The engine can go away underneath this loop: ProcessMessages below
+          can deliver a close, and teardown frees the RoadRunner instance the
+          next repeat would call into. Checked every time round rather than
+          once at the top. }
+        if Application.Terminated or (FContext = nil) or
+           (not FContext.Session.IsLoaded) then
+          Break;
+
+        Traj := nil;
+        try
+          Traj := RunOneTrajectory(TimeStart, TimeEnd, NPoints);
+        except
+          on E: Exception do
+          begin
+            { Silent while the application is going down: the failure IS the
+              shutdown, and a modal dialog during teardown is worse than the
+              error it reports. }
+            if not Application.Terminated then
+              ShowMessage(Format('Stochastic run %d of %d failed: %s',
+                                 [I, Repeats, E.Message]));
+            Break;
+          end;
+        end;
+        if Traj = nil then Break;
+
+        { Accumulate for the statistics. Running sums rather than N retained
+          matrices: a 1000-run ensemble over a 1000-point grid is a lot of
+          memory to hold just to produce a mean. Only trajectories that will
+          actually be DRAWN are kept. }
+        if WantStats then
+        begin
+          if Sum = nil then
+          begin
+            SetLength(Sum,   Traj.r, Traj.c);
+            SetLength(SumSq, Traj.r, Traj.c);
+          end;
+          if (Length(Sum) = Traj.r) and (Length(Sum[0]) = Traj.c) then
+            for J := 0 to Traj.r - 1 do
+              for K := 0 to Traj.c - 1 do
+              begin
+                Sum[J, K]   := Sum[J, K]   + Traj[J, K];
+                SumSq[J, K] := SumSq[J, K] + Traj[J, K] * Traj[J, K];
+              end;
+        end;
+
+        if chkShowTrajectories.IsChecked then
+        begin
+          SetLength(Runs, Length(Runs) + 1);
+          Runs[High(Runs)] := Traj;
+        end
+        else
+          Traj.Free;
+
+        Inc(Completed);
+        pbEnsemble.Value := Completed;
+        if Repeats > 1 then
+          Application.ProcessMessages;
+        if FCancelEnsemble then Break;
+      end;
+
+      N := Completed;
+      if N = 0 then Exit;
+
+      FEnsemble := Runs;
+
+      { Mean and SD, computed here because the library's own averaging entry
+        points return zeros. Sample SD (n-1); a single run has none. }
+      if WantStats and (Sum <> nil) and (N > 1) then
+      begin
+        FEnsembleMean := T2DMatrix.Create(Length(Sum), Length(Sum[0]));
+        FEnsembleSD   := T2DMatrix.Create(Length(Sum), Length(Sum[0]));
+
+        { Column headers come from the runs, so the mean is addressable by
+          observable name exactly as a single result is. }
+        if Length(Runs) > 0 then
+          for K := 0 to Runs[0].columnHeader.Count - 1 do
+          begin
+            FEnsembleMean.columnHeader.Add(Runs[0].columnHeader[K]);
+            FEnsembleSD.columnHeader.Add(Runs[0].columnHeader[K]);
+          end;
+
+        for J := 0 to Length(Sum) - 1 do
+          for K := 0 to Length(Sum[0]) - 1 do
+          begin
+            FEnsembleMean[J, K] := Sum[J, K] / N;
+            Variance := (SumSq[J, K] - N * Sqr(Sum[J, K] / N)) / (N - 1);
+            if Variance < 0 then Variance := 0;   { rounding, not a negative }
+            FEnsembleSD[J, K] := Sqrt(Variance);
+          end;
+
+        { The grid's time column is identical in every run, so its mean IS
+          the grid and its SD is zero. Carrying the time across explicitly
+          keeps that exact rather than merely very close. }
+        for J := 0 to Length(Sum) - 1 do
+          FEnsembleSD[J, 0] := FEnsembleMean[J, 0];
+      end;
+
+      FHasEnsemble := True;
+      if not Application.Terminated then
+      begin
+        PlotEnsemble(FEnsemble, FEnsembleMean, FEnsembleSD, XName, YNames);
+        Result := True;
+      end;
+    finally
+      FRunningEnsemble          := False;
+      pbEnsemble.Visible        := False;
+      btnCancelEnsemble.Visible := False;
+      SizeStochasticGroup;
+
+      { Last thing, and outside the loop: tells the shell it may now finish a
+        close it had to refuse while this was running. }
+      if Assigned(FOnEnsembleFinished) then
+        FOnEnsembleFinished(Self);
+    end;
+  except
+    on E: Exception do
+      ShowMessage('Error in stochastic simulation: ' + E.Message);
+  end;
+end;
+
+{ Draw an ensemble. Individual trajectories go in as skEnsemble — computed
+  output like skSimulation, but styled as a group, since they all carry the
+  same name and are repeated samples of one observable rather than distinct
+  things. The mean goes in as skSimulation so it styles and exports like any
+  other computed curve.
+
+  The +/- SD is drawn as error bars on the mean rather than a filled band: the
+  plot component already has per-point Y errors, so this needs no new drawing
+  primitive in a component shared with other applications. }
+procedure TFrameTimeCourse.PlotEnsemble(const ATrajectories: TArray<T2DMatrix>;
+                                        AMean, ASD: T2DMatrix;
+                                        const AXName: string;
+                                        const AYNames: TArray<string>);
+var
+  I, J, K:  Integer;
+  Idx:      Integer;
+  Series:   TPlotSeries;
+  M:        T2DMatrix;
+  XCol:     Integer;
+  YCol:     Integer;
+  C:        TAlphaColor;
+  XLabel:   string;
+  Faded:    TAlphaColor;
+  TrajAlpha: Byte;
+  TrajWidth: Single;
+
+  function FindCol(AMatrix: T2DMatrix; const AName: string): Integer;
+  var
+    Q: Integer;
+  begin
+    Result := -1;
+    if (AMatrix = nil) or (AName = '') then Exit;
+    for Q := 0 to AMatrix.c - 1 do
+      if AMatrix.columnHeader[Q] = AName then
+        Exit(Q);
+    for Q := 0 to AMatrix.c - 1 do
+      if SameText(AMatrix.columnHeader[Q], AName) then
+        Exit(Q);
+  end;
+
+begin
+  if FContext = nil then Exit;
+
+  { How faint a trajectory is drawn depends on how many there are. The fade
+    exists only because a large ensemble at full strength is a solid block of
+    colour rather than a distribution -- with one trajectory there is nothing
+    to see through, and fading it just makes the run look washed out beside
+    the deterministic curve it is meant to be compared with. The steps are a
+    judgement about legibility rather than a formula, so they are written out
+    where they can be retuned a row at a time. }
+  case Length(ATrajectories) of
+    0, 1:   begin TrajAlpha := 255; TrajWidth := 2.5; end;
+    2..3:   begin TrajAlpha := 235; TrajWidth := 1.8; end;
+    4..10:  begin TrajAlpha := 190; TrajWidth := 1.4; end;
+    11..30: begin TrajAlpha := 135; TrajWidth := 1.1; end;
+    31..99: begin TrajAlpha :=  95; TrajWidth := 1.0; end;
+  else      begin TrajAlpha :=  65; TrajWidth := 1.0; end;
+  end;
+
+  FContext.PlotBeginRebuild;
+  FContext.PlotClearSimulationSeries;
+
+  XLabel := AXName;
+
+  { Trajectories first, so the mean draws on top of its own cloud. }
+  for I := 0 to High(ATrajectories) do
+  begin
+    M := ATrajectories[I];
+    if M = nil then Continue;
+
+    XCol := FindCol(M, AXName);
+    if XCol < 0 then XCol := 0;
+    if I = 0 then
+      XLabel := M.columnHeader[XCol];
+
+    for J := 0 to High(AYNames) do
+    begin
+      YCol := FindCol(M, AYNames[J]);
+      if YCol < 0 then Continue;
+
+      C := FContext.PlotColorForName(M.columnHeader[YCol]);
+
+      Faded := TAlphaColor((C and $00FFFFFF) or (Cardinal(TrajAlpha) shl 24));
+
+      Series := TPlotSeries.Create(M.columnHeader[YCol], C);
+      Series.SeriesKind    := skEnsemble;
+      Series.YLabel        := M.columnHeader[YCol];
+      Series.LineColor     := Faded;
+      Series.LineWidth     := TrajWidth;
+      Series.MarkerVisible := False;
+      { Set here as well as in PlotStyleEnsembleGroups, so the plot is right
+        during the rebuild and not only after it. }
+      Series.ShowInLegend  := I = 0;
+      for K := 0 to M.r - 1 do
+        Series.AddXY(M[K, XCol], M[K, YCol]);
+      FContext.PlotAddSeries(Series);
+    end;
+  end;
+
+  { Then the mean, on top of them. }
+  if (AMean <> nil) and (chkShowMean.IsChecked or chkShowSDBand.IsChecked) then
+  begin
+    XCol := FindCol(AMean, AXName);
+    if XCol < 0 then XCol := 0;
+    XLabel := AMean.columnHeader[XCol];
+
+    for J := 0 to High(AYNames) do
+    begin
+      YCol := FindCol(AMean, AYNames[J]);
+      if YCol < 0 then Continue;
+
+      C := FContext.PlotColorForName(AMean.columnHeader[YCol]);
+
+      Series := TPlotSeries.Create(AMean.columnHeader[YCol] + ' mean', C);
+      Series.YLabel        := AMean.columnHeader[YCol] + ' mean';
+      Series.LineColor     := C;
+      Series.LineWidth     := 2.5;
+      Series.MarkerVisible := False;
+      for K := 0 to AMean.r - 1 do
+      begin
+        Idx := Series.AddXY(AMean[K, XCol], AMean[K, YCol]);
+        if chkShowSDBand.IsChecked and (ASD <> nil) and
+           (K < ASD.r) and (YCol < ASD.c) then
+          Series.SetYError(Idx, ASD[K, YCol]);
+      end;
+      Series.ErrorBarsVisible := chkShowSDBand.IsChecked and (ASD <> nil);
+      Series.ErrorBarColor    := C;
+      FContext.PlotAddSeries(Series);
+    end;
+  end;
+
+  FContext.PlotSetXAxisTitle(XLabel);
+  FContext.PlotEndRebuild;
+
+  { AFTER the bracket, and this is not optional. PlotEndRebuild restores the
+    saved styling, and an ensemble is saved as ONE entry applied to all of
+    its members -- so the restore hands every trajectory the first one's
+    showInLegend (a legend with a hundred identical rows) and whatever alpha
+    the previous ensemble had (a single run inheriting a hundred-run fade,
+    and vanishing). Both are properties of the ensemble drawn NOW, so they
+    are re-imposed here over the top of the restore. }
+  FContext.PlotStyleEnsembleGroups(TrajAlpha, TrajWidth);
+
+  ApplyPlotMetadata;
+  FContext.OutputStateChanged;
+end;
+
 function TFrameTimeCourse.RunSimulation: Boolean;
 var
   TimeStart, TimeEnd: Double;
@@ -1703,6 +2607,13 @@ var
   I:         Integer;
   Name:      string;
 begin
+  { Stochastic runs take an entirely different path through the engine — an
+    ensemble of Gillespie trajectories rather than one CVODE integration — so
+    they branch here rather than threading a mode flag through everything
+    below. The deterministic path is left exactly as it was. }
+  if IsStochastic then
+    Exit(RunStochastic);
+
   try
     Result := False;
     if FContext = nil then Exit;
@@ -1778,6 +2689,7 @@ begin
     { Cache for live updates triggered by subsequent selection changes. }
     FLastData := Data;
     FHasData  := True;
+    ClearEnsemble;
 
     FContext.PlotBeginRebuild;
     FContext.PlotData(Data, XName, YNames);
@@ -1833,7 +2745,10 @@ begin
 
   Block := sLineBreak + BLOCK_TAG + ' ' + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + sLineBreak;
   for I := 0 to High(Names) do
-    Block := Block + Names[I] + ' = ' + FloatToStr(Values[I]) + sLineBreak;
+    { Invariant: this is Antimony source, which only accepts '.' as the
+      decimal separator whatever the user's locale. }
+    Block := Block + Names[I] + ' = ' +
+             FloatToStr(Values[I], TFormatSettings.Invariant) + sLineBreak;
 
   { chkReplaceValues off (default) appends a new block each click; on replaces
     the previously copied block with this one. }
@@ -2046,21 +2961,21 @@ begin
     SB.AppendLine;
 
     { ── Model ──────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Model ─────────────────────────────────────────────');
+    SB.AppendLine('# -- Model ---------------------------------------------');
     SB.AppendLine('r = te.loada(r"""');
     SB.AppendLine(AntimonyText.TrimRight);
     SB.AppendLine('""")');
     SB.AppendLine;
 
     { ── Time settings ─────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Time course settings ──────────────────────────────');
+    SB.AppendLine('# -- Time course settings ------------------------------');
     SB.AppendLine('time_start = ' + FStr(edtTimeStart.Value));
     SB.AppendLine('time_end   = ' + FStr(edtTimeEnd.Value));
     SB.AppendLine('num_points = ' + IntToStr(Round(edtNumberofPoints.Value)));
     SB.AppendLine;
 
     { ── Selection ────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Selection (time + X axis + Y observables) ────────');
+    SB.AppendLine('# -- Selection (time + X axis + Y observables) --------');
     SB.Append('selection = [');
     for I := 0 to High(Selection) do
     begin
@@ -2071,7 +2986,7 @@ begin
     SB.AppendLine;
 
     { ── Simulate ──────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Simulate ──────────────────────────────────────────');
+    SB.AppendLine('# -- Simulate ------------------------------------------');
     SB.AppendLine('r.reset()');
     SB.AppendLine('m = r.simulate(time_start, time_end, num_points, selection)');
     SB.AppendLine;
@@ -2083,7 +2998,7 @@ begin
     SB.AppendLine;
 
     { ── Colors ────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Colors (read from on-screen plot) ─────────────────');
+    SB.AppendLine('# -- Colors (read from on-screen plot) -----------------');
     SB.AppendLine('# Match what the Iridium time course renders. Edit to restyle.');
     if Length(SeriesInfo) = 0 then
       SB.AppendLine('colors = None  # no prior simulation; matplotlib defaults')
@@ -2103,7 +3018,7 @@ begin
     SB.AppendLine;
 
     { ── Plot ──────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Plot ──────────────────────────────────────────────');
+    SB.AppendLine('# -- Plot ----------------------------------------------');
     SB.Append('y_names = [');
     for I := 0 to High(YNames) do
     begin

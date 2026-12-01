@@ -159,7 +159,9 @@ deliberately decoupled so frames never reference the main form directly.
 - **Analysis frames** — each is a `TFrame` that receives an `IAnalysisContext` in
   `SetContext`, subscribes to the session's listeners there, and drives the shared
   RoadRunner/plot through the context:
-  - `uFrameTimeCourse.pas` — time-course simulation.
+  - `uFrameTimeCourse.pas` — time-course simulation, **deterministic and stochastic**.
+    Stochastic is a *mode* of this frame, not a fourth panel — see
+    *Stochastic simulation* below.
   - `uFrameSteadyState.pas` — steady-state + control-coefficient (MCA) analysis.
     Its **Observables** selector (Species / Boundary / Fluxes, with per-tab Select All
     and Unselect All) chooses what the first output grid reports. The group box, tab
@@ -216,12 +218,18 @@ deliberately decoupled so frames never reference the main form directly.
 ### Plot series kinds
 
 Every `TPlotSeries` carries a `SeriesKind`: `skSimulation` (computed output, owned by
-whichever analysis produced it) or `skData` (a CSV overlay the user loaded). The kind is
-what makes overlays durable, so treat it as identity, not styling:
+whichever analysis produced it), `skData` (a CSV overlay the user loaded) or `skEnsemble`
+(one trajectory of a stochastic ensemble). The kind is what makes overlays durable, so treat
+it as identity, not styling:
 
-- `PlotData` / `PlotClearSimulationSeries` clear **only** `skSimulation`. Loaded data
-  survives every re-simulation, including slider-driven ones, and goes away only via
-  Clear Data, a model swap, or a switch to a panel that has its own data (see below).
+- `PlotData` / `PlotClearSimulationSeries` clear computed output — `skSimulation` **and**
+  `skEnsemble`, both through `TfrmMain.ClearComputedSeries`, which is the only place either
+  is cleared. Loaded data survives every re-simulation, including slider-driven ones, and
+  goes away only via Clear Data, a model swap, or a switch to a panel that has its own data
+  (see below).
+- **`TSeriesKind` members are APPENDED, never inserted.** The kind is persisted as
+  `Ord(SeriesKind)` in the styling JSON, so inserting one silently re-labels every series in
+  every saved snapshot, in every application sharing `RhodyComponents`.
 - `TfrmMain.btnLoadCSVClick` is what stamps `skData` — `SkPlotPaintBox.LoadData` creates
   series with the `skSimulation` default and the host re-labels them afterwards.
 - Styling snapshots (`PlotBeginRebuild` / `PlotEndRebuild` → `SaveSettings` /
@@ -231,6 +239,17 @@ what makes overlays durable, so treat it as identity, not styling:
   overlay and its simulated counterpart usually share a name, and applying the simulation
   entry to the data series silently re-labels it `skSimulation`, after which the next
   `ClearSeriesKind(skSimulation)` deletes the user's data.
+- **An ensemble is saved as ONE entry and restored onto every member.** Its members all
+  carry the same name — they are repeated samples of one observable — so pairing them
+  one-to-one with snapshot entries is meaningless. That is what makes a colour edit apply to
+  the whole cloud, and it is right. But the entry is a *full* style blob, so on restore every
+  member also inherits member 0's `showInLegend` and the **previous** run's `lineColor`,
+  alpha included. Hence the rule: **a grouped snapshot entry may carry only what is true of
+  the whole group; anything distinguishing one member from another must be re-imposed after
+  `PlotEndRebuild`.** `IAnalysisContext.PlotStyleEnsembleGroups` does that — alpha, line
+  width, and one legend row per name — and touches nothing else, so the hue the user chose
+  survives. Skip it and you get a single trajectory wearing a hundred-run fade (invisible)
+  and a legend with a hundred identical rows. Same hazard as the X-axis-title one below.
 - Swapping the model (File ▸ Load, Import SBML, New, Examples dropdown) clears the whole
   plot through `TfrmMain.ClearPlotAndLoadedData` — nothing on the old plot describes the
   new model.
@@ -276,7 +295,10 @@ BEFORE applying** (`EnsureLoaded`, then `ApplyLabel`, then compute) — applying
 validate the preset against the outgoing model and let the reload rebuild the selectors
 underneath it, which made an edited block need running twice. The submenu is rebuilt at
 the end of every `ParseMetadata`, and the `Metadata` menu's own `OnClick` re-parses so the
-labels describe what is in the editor now.
+labels describe what is in the editor now. **That rebuild updates the rows in place and
+adds or removes items only when the count changes** — on macOS the `OnClick` fires with the
+menu already open, and adding or removing any main-menu child makes FMX recreate the whole
+native menu bar, which closed the menu on every open (a flicker, never a menu).
 
 **Where the block asks for something Iridium can do, Iridium must do it.** The block is
 authoritative and the export must not diverge from what the app draws — a file that
@@ -363,6 +385,15 @@ experiment is created and the panel looks as though the block was never read. Th
 now recorded in `TMetaExperimentSet.Skipped` with the reason rather than dropped, per C5.
 
 ### Exporting (Python/Tellurium, SED-ML, COMBINE)
+
+**Every export is plain ASCII with no BOM**, and goes through `uAsciiExport.pas` --
+files end up in LaTeX (Overleaf), which a BOM or a box-drawing character breaks. XML
+(SBML, SED-ML, OMEX entries) uses `AsciiXml`, which writes `&#x...;` references and so
+loses nothing; other text uses `AsciiOnly`, which folds dashes, quotes and arrows and
+writes `?` for the rest. Never save exported text with `TEncoding.UTF8` (that writes a
+BOM): call `WriteAsciiFile`, and `CopyAsciiToClipboard` for copy buttons. The library
+exporters still write UTF-8 + BOM from their own `ExportToFile`, so Iridium calls
+`ExportToString` instead, and rewrites the OMEX zip with `AsciiZipTextEntries`.
 
 `ufMain.ExportSedML` / the OMEX equivalent build the SBML first (`BuildSbml`), then drive
 `TSedMLExporter`. Two things about SED-ML that are easy to get wrong and that only an
@@ -582,6 +613,68 @@ loads it through the same sequence as Import SBML (`Unload` → `ClearPlotAndLoa
   "Loading..." message would otherwise be searched for.
 - Status rows ("Searching...", "No models match...") carry no id in `TagString`, which is
   what makes clicking them do nothing.
+
+### Stochastic simulation
+
+Gillespie SSA, as a **mode of the time-course panel** rather than a fourth analysis frame.
+Full design, evidence and post-build findings in `specification_stochastic_simulation.md`;
+read §10 before changing the panel. The short version of why it is a mode: the metadata
+format calls it `@simulate` with `solver: gillespie` — the same task kind — so a separate
+panel would force `uMetaExperiments` to route on solver name instead of task kind, and
+everything but the run itself (time settings, observables, sliders, plot, Text tab) is shared.
+
+**One reset per repeat, and it is not defensive tidiness.** A repeated `gillespieOnGridEx`
+*continues from the state the previous call left*. Without `reset` before each repeat,
+trajectory 2 starts at trajectory 1's endpoint and by the fourth every "trajectory" is a flat
+line at zero — measured, not theorised: mean S1 at *t*=0 comes back as 0.04 instead of 100.
+The symptom reads as a broken library entry point rather than a missing reset, which is what
+makes it worth writing down. `RunOneTrajectory` is the only place a trajectory is produced
+and the reset lives there. Same shape as the steady-state rule below.
+
+**Mean and SD are computed in Delphi, deliberately.** libRoadRunner's own
+`gillespieMean*` / `gillespieMeanSD*` entry points access-violate when no prior gillespie run
+has happened and otherwise return all-zero species columns (2.9.2, confirmed from Delphi and
+Python against the same DLL). The bindings guard all four off with a raising stub — do not
+"re-enable" them without a new DLL. `RunStochastic` accumulates running sums and sums of
+squares rather than retaining N matrices, and keeps trajectories only when they will be drawn.
+
+**Statistics need a grid; the raw form cannot have them.** `gillespieEx` gives each trajectory
+its own reaction event times, so there are no common points to average *at*. On-grid ensembles
+support mean and SD, off-grid ones are display-only. ±SD is drawn as **error bars on the mean**,
+not a filled band — the component already has per-point Y errors, so this needs no new drawing
+primitive in the shared `RhodyComponents` tree.
+
+**The integrator is the mode.** `SetStochastic` sets a flag and then `ApplyIntegratorForMode`
+pushes `gillespie` / `cvode` at RoadRunner; the panel keeps no second notion of the mode that
+could disagree with the engine or with the integrator-config dialog. Two consequences: a
+reload rebuilds the engine on its default integrator, so `SessionModelReloaded` re-applies the
+mode; and re-entering the same mode is **not** a no-op, because the panel may never have been
+laid out. There is no mode control on the panel — the toolbar's **Time Course** and
+**Stochastic** buttons are the switch, so `btnTimeCourse1Click` calling `SetStochastic(False)`
+is load-bearing: without it there is no way back to CVODE.
+
+**Options that do not apply are hidden, never greyed out**, and there are no `Enabled := False`
+lines in `UpdateStochasticControls`. A disabled control says you cannot have something without
+saying how to get it. The corollary, learned by getting it wrong: **the visibility condition
+must be ONE thing.** Gating the statistics boxes on `repeats > 1 AND on-grid` left them
+invisible however often the grid switch was toggled, with nothing hinting the other half was
+the repeat count. The rule that sorts it — *gate on what makes the option impossible, not on
+what makes it degenerate* — puts the grid switch in the UI and the repeat count in `WantStats`.
+
+**Never compute a layout from the layout.** `SizeStochasticGroup` fits the group box to the
+rows that are showing. Measuring the live children and setting the box's height from the
+result made the panel grow on every Simulate — the output of one call became the input to the
+next. It is now a pure function of which rows are visible, from constants that mirror the
+`.fmx` (`BOTTOM_TRAJ` / `BOTTOM_STATS` / `BOTTOM_PROGRESS`) plus a `MAX_H` clamp. **Change
+those constants and the `.fmx` together.**
+
+**Sliders switch to `ReleaseOnlyMode` in stochastic mode**, or a drag launches an ensemble per
+pixel. This meets the batch-reset work in `uFrameSliderContainer`: "Reset all" reports once
+through `OnSlidersBatchChanged`, so it costs one ensemble rather than one per slider.
+
+Not yet done, and it is a real gap: Python export still emits CVODE, SED-ML does not know
+`KISAO:0000029`, `@simulate solver: gillespie` does not set the mode, and `@output` writes
+nothing for a stochastic run (it serves `FLastData`, which an ensemble does not fill).
 
 ### Steady state: one solve per Compute
 

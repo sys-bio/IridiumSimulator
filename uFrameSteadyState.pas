@@ -318,6 +318,7 @@ implementation
 
 uses
   ufConfigureSteadyState,
+  uAsciiExport,
   uMetaSymbolProvider;   { CanonicalModelName: '[A]' <-> 'A' }
 
 const
@@ -1675,7 +1676,7 @@ begin
   if not FHasData then Exit;
   if TPlatformServices.Current.SupportsPlatformService(
        IFMXClipboardService, Svc) then
-    Svc.SetClipboard(GetCSVText);
+    Svc.SetClipboard(AsciiOnly(GetCSVText));
 end;
 
 procedure TFrameSteadyState.cbScalingChange(Sender: TObject);
@@ -2257,7 +2258,7 @@ begin
     SB.AppendLine;
 
     { ── Model ────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Model ─────────────────────────────────────────────');
+    SB.AppendLine('# -- Model ---------------------------------------------');
     SB.AppendLine('r = te.loada(r"""');
     SB.AppendLine(AntimonyText.TrimRight);
     SB.AppendLine('""")');
@@ -2267,8 +2268,8 @@ begin
     Cmd := SelectedSteadyState;
     if Cmd <> nil then
     begin
-      SB.AppendLine('# ── From the metadata experiment ' +
-                    FSelector.ActiveLabel + ' ──');
+      SB.AppendLine('# -- From the metadata experiment ' +
+                    FSelector.ActiveLabel + ' --');
       for IV in Cmd.SetValues do
         SB.AppendLine(Format('r[%s] = %s',
           [PyStr(IV.Name), FloatToStr(IV.Value, Fmt)]));
@@ -2293,7 +2294,7 @@ begin
     end;
 
     { ── Solve ────────────────────────────────────────────────────────── }
-    SB.AppendLine('# ── Steady state ──────────────────────────────────────');
+    SB.AppendLine('# -- Steady state --------------------------------------');
     if Length(Obs) > 0 then
     begin
       SB.Append('r.steadyStateSelections = [');
@@ -2321,7 +2322,7 @@ begin
     SB.AppendLine;
 
     { ── The matrices, in panel order ─────────────────────────────────── }
-    SB.AppendLine('# ── ' + ScaleS + ' matrices, as shown on the panel ────');
+    SB.AppendLine('# -- ' + ScaleS + ' matrices, as shown on the panel ----');
     EmitMatrix('Jacobian', 'r.getFullJacobian()');
 
     { Not rounded and not put in a DataFrame: eigenvalues are complex, and
@@ -2514,15 +2515,9 @@ begin
 end;
 
 procedure TFrameSteadyState.SaveToCSV(const APath: string);
-var
-  Writer: TStreamWriter;
 begin
-  Writer := TStreamWriter.Create(APath, False, TEncoding.UTF8);
-  try
-    WriteCSV(Writer);
-  finally
-    Writer.Free;
-  end;
+  { ASCII, no BOM -- see uAsciiExport. }
+  WriteAsciiFile(APath, GetCSVText);
 end;
 
 function TFrameSteadyState.GetCSVText: string;

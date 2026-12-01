@@ -61,6 +61,7 @@ uses
   uMetaExperiments in 'uMetaExperiments.pas',
   uMetaSelector in 'uMetaSelector.pas',
   uMetaSetValues in 'uMetaSetValues.pas',
+  uAsciiExport in 'uAsciiExport.pas',
   uMetaOutput in 'uMetaOutput.pas',
   uFrameMetadata in 'uFrameMetadata.pas' {FrameMetadata: TFrame},
   uMySplitter in 'uMySplitter.pas',

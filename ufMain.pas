@@ -58,6 +58,7 @@ uses
   Sim.Meta.Model,
   Sim.Meta.Registry,
   Sim.Meta.Python,
+  uAsciiExport,
   Sim.Meta.SedML.Export,
   uMetaExperiments,
   uMetaOutput,
@@ -72,7 +73,7 @@ uses
   ufRateLawOptions, RateLaw.Registry;
 
 const
-    VERSION = '0.987';
+    VERSION = '1.0.1';
 
 type
   TfrmMain = class(TForm, IAnalysisContext)
@@ -194,6 +195,8 @@ type
     btnReportLighDark: TButton;
     btnCopyReport: TButton;
     btnSaveReportToPDF: TButton;
+    btnStochastic: TSpeedButton;
+    Image7: TImage;
     mnuEditUndo: TMenuItem;
     mnuEditRedo: TMenuItem;
     mnuEditSep1: TMenuItem;
@@ -223,6 +226,9 @@ type
     procedure mnuNewClick(Sender: TObject);
     procedure mnuQuitClick(Sender: TObject);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    { A close was asked for while a stochastic ensemble was running, refused,
+      and is waiting for the run to unwind. }
+    procedure EnsembleFinished(Sender: TObject);
     procedure mnuHelpAntimonyClick(Sender: TObject);
     procedure btnLoadAntimonyClick(Sender: TObject);
     procedure btnSaveClick(Sender: TObject);
@@ -281,6 +287,7 @@ type
     procedure btnReportLighDarkClick(Sender: TObject);
     procedure btnCopyReportClick(Sender: TObject);
     procedure btnSaveReportToPDFClick(Sender: TObject);
+    procedure btnStochasticClick(Sender: TObject);
   private
     FSession:          TModelSession;
     FSliderFrame:      TFrameSliderContainer;
@@ -370,6 +377,10 @@ type
       once only. Set back to False on a structural model reload so the next
       model seeds afresh. }
     FScanObservablesSeeded : Boolean;
+
+    { A close was requested while a stochastic ensemble was running. The close
+      was refused; EnsembleFinished re-issues it once the run has unwound. }
+    FClosePending : Boolean;
 
     { Stable colour per simulation observable. A series' colour is decided the
       first time that name is plotted and remembered here, so it never depends
@@ -603,7 +614,15 @@ type
                        const AXAxisName: string;
                        const AYAxisNames: TArray<string>);
     procedure PlotSetXAxisTitle(const ATitle: string);
+    function  PlotColorForName(const AName: string): TAlphaColor;
+    procedure PlotStyleEnsembleGroups(AAlpha: Byte; AWidth: Single);
     procedure PlotClearSimulationSeries;
+    { Every kind of computed output, as opposed to a data overlay the user
+      loaded. Both skSimulation and skEnsemble belong to whichever analysis
+      produced them and must go together -- clearing only skSimulation leaves
+      the previous run's stochastic trajectories on the plot, where they look
+      like part of the new result. }
+    procedure ClearComputedSeries;
     procedure PlotAddSeries(ASeries: TObject);
     procedure PlotRedraw;
     procedure PlotBeginRebuild;
@@ -757,9 +776,36 @@ begin
   end;
 end;
 
+{ A stochastic ensemble pumps Application.ProcessMessages so its Cancel button
+  stays live -- which means this can be reached from INSIDE the run loop. Let
+  the close proceed there and teardown frees the RoadRunner instance while the
+  next repeat is about to call into it: an access violation inside the DLL,
+  reported by the loop's own error handler as "stochastic run failed".
+
+  So the close is refused, the run is asked to stop, and OnEnsembleFinished
+  re-issues it once the loop has genuinely unwound. Re-issued through
+  TThread.ForceQueue so it lands on a later message, never on the stack that
+  is still inside the run. To the user it is one click with a short pause. }
 procedure TfrmMain.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
+  if (FFrameTimeCourse <> nil) and FFrameTimeCourse.IsRunningEnsemble then
+  begin
+    FClosePending := True;
+    FFrameTimeCourse.RequestCancelEnsemble;
+    CanClose := False;
+    Exit;
+  end;
+
   CanClose := ConfirmDiscardChanges('quitting');
+end;
+
+procedure TfrmMain.EnsembleFinished(Sender: TObject);
+begin
+  if not FClosePending then Exit;
+  FClosePending := False;
+  { Not Close directly: this runs from the run loop's finally, so the stack is
+    still inside RunStochastic. }
+  TThread.ForceQueue(nil, procedure begin Close end);
 end;
 
 procedure TfrmMain.FormCreate(Sender: TObject);
@@ -804,20 +850,6 @@ begin
 
   FLastExampleIndex := -1;
   FireEvent := False;
-
-  // Setting the default syntax and fonts
-  //if moAntimony.Presentation is TRichEditStyled then
-  //begin
-  //  TRichEditStyled(moAntimony.Presentation).SetCodeSyntaxName('pascal', moAntimony.Font, moAntimony.FontColor);
-  //  TRichEditStyled(moAntimony.Presentation).ShowGutter := True;
-  //end;
-
-  //moAntimony.ScrollAnimation := TBehaviorBoolean.True;
-
-  //if moAntimony.Presentation is TRichEditStyled then
-  //begin
-  //  TRichEditStyled(moAntimony.Presentation).SetCodeSyntaxName('pascal', moAntimony.Font, moAntimony.FontColor);
-  //end;
 
  for var i := 0 to BuiltInModels.Count - 1 do
      cboExampleModels.Items.AddObject(BuiltInModels[i].DisplayName, BuiltInModels[i]);
@@ -1146,6 +1178,9 @@ begin
   FFrameTimeCourse.Align   := TAlignLayout.Client;
   FFrameTimeCourse.Visible := False;
   FFrameTimeCourse.SetContext(Self);
+  { So a close asked for mid-ensemble can be completed once the run stops
+    rather than tearing the engine down underneath it. }
+  FFrameTimeCourse.OnEnsembleFinished := EnsembleFinished;
 
   FFrameSteadyState := TFrameSteadyState.Create(Self);
   FFrameSteadyState.Parent  := LayoutContainer;
@@ -1289,7 +1324,7 @@ begin
   Exporter := TPythonExporter.Create(FMeta, GetAntimonyText, Symbols);
   try
     try
-      Exporter.ExportToFile(Path);
+      WriteAsciiFile(Path, Exporter.ExportToString);
     except
       on E: Exception do
       begin
@@ -1378,7 +1413,7 @@ begin
     if SbmlRootNamespace(Sbml) <> '' then
       Exporter.SbmlNamespace := SbmlRootNamespace(Sbml);
     try
-      Exporter.ExportToFile(Path);
+      WriteAsciiFile(Path, AsciiXml(Exporter.ExportToString));
     except
       on E: Exception do
       begin
@@ -1449,6 +1484,7 @@ begin
       { The archive carries the SBML, the SED-ML, the original Antimony
         with its metadata block, and Dublin Core from @meta. }
       Exporter.ExportToOmex(Path, Sbml);
+      AsciiZipTextEntries(Path);
     except
       on E: Exception do
       begin
@@ -2061,6 +2097,13 @@ begin
   FMnuMetaRun := TMenuItem.Create(Self);
   FMnuMetaRun.Parent := Top;
   FMnuMetaRun.Text   := 'Run Experiment';
+  { Filled now, not on first open. Nothing parses at start-up, so left
+    empty the submenu gains its placeholder row the first time the menu
+    opens -- a change of row count, which on macOS recreates the native
+    menu bar and closes the menu as it opens (see
+    RebuildRunExperimentMenu). The start-up model has no metadata block,
+    so the first open's parse finds the same single row. }
+  RebuildRunExperimentMenu;
 
   Item := TMenuItem.Create(Self);
   Item.Parent := Top;
@@ -2103,38 +2146,71 @@ end;
   ones are listed and disabled, carrying their reason, for the same
   reason the selector lists them (C5): the user is looking here for the
   thing that is missing. }
+{ Items are UPDATED IN PLACE and only added or removed when the row count
+  changes. This is what keeps the menu open on macOS. Adding or removing a
+  child of any main-menu item makes FMX recreate the whole native menu bar
+  (TMenuItem.DoUpdateMenu -> TMainMenu.RecreateOSMenu), and on macOS this
+  runs from the Metadata menu's OnClick, which Cocoa fires from
+  menuWillOpen -- i.e. with the menu already open. Freeing and recreating
+  the rows on every open therefore closed the menu as it opened, and every
+  click repeated it: a flicker, never a menu. Text and Enabled are pushed
+  to the native item without a recreate, so a re-parse that leaves the
+  number of rows alone costs nothing. Windows runs the handler before the
+  popup is built, which is why it never showed there.
+
+  An edit that adds or removes an experiment still changes the count, so
+  on macOS the first open after one closes once; the next open finds the
+  count matching and stays. }
 procedure TfrmMain.RebuildRunExperimentMenu;
+
+  procedure SetRow(AItem: TMenuItem; const AText, ALabel: string;
+    AEnabled: Boolean; AOnClick: TNotifyEvent);
+  begin
+    AItem.Text      := AText;
+    { By label, never by index: the set is rebuilt wholesale on every
+      re-parse, and this menu outlives the objects it was built from. }
+    AItem.TagString := ALabel;
+    AItem.Enabled   := AEnabled;
+    AItem.OnClick   := AOnClick;
+  end;
+
 var
-  I:    Integer;
-  Exp:  TMetaExperiment;
-  Item: TMenuItem;
+  I, Rows: Integer;
+  Exp:     TMetaExperiment;
+  Item:    TMenuItem;
 begin
   if FMnuMetaRun = nil then Exit;
 
-  while FMnuMetaRun.ItemsCount > 0 do
-    FMnuMetaRun.Items[0].Free;
+  { An always-empty submenu is a dead end, so with no experiments there
+    is one disabled row saying why it is empty. }
+  if (FExperiments = nil) or (FExperiments.Count = 0) then
+    Rows := 1
+  else
+    Rows := FExperiments.Count;
+
+  { Structural change only when the shape differs. }
+  if FMnuMetaRun.ItemsCount <> Rows then
+  begin
+    while FMnuMetaRun.ItemsCount > Rows do
+      FMnuMetaRun.Items[FMnuMetaRun.ItemsCount - 1].Free;
+    while FMnuMetaRun.ItemsCount < Rows do
+    begin
+      Item := TMenuItem.Create(Self);
+      Item.Parent := FMnuMetaRun;
+    end;
+  end;
 
   if (FExperiments = nil) or (FExperiments.Count = 0) then
   begin
-    { An always-empty submenu is a dead end. Say why it is empty. }
-    Item := TMenuItem.Create(Self);
-    Item.Parent  := FMnuMetaRun;
-    Item.Text    := 'No experiments in this model';
-    Item.Enabled := False;
+    SetRow(FMnuMetaRun.Items[0], 'No experiments in this model', '', False, nil);
     Exit;
   end;
 
   for I := 0 to FExperiments.Count - 1 do
   begin
     Exp := FExperiments[I];
-    Item := TMenuItem.Create(Self);
-    Item.Parent    := FMnuMetaRun;
-    Item.Text      := Exp.DisplayText;
-    { By label, never by index: the set is rebuilt wholesale on every
-      re-parse, and this menu outlives the objects it was built from. }
-    Item.TagString := Exp.LabelText;
-    Item.Enabled   := Exp.Usable;
-    Item.OnClick   := MetaRunExperimentClick;
+    SetRow(FMnuMetaRun.Items[I], Exp.DisplayText, Exp.LabelText,
+      Exp.Usable, MetaRunExperimentClick);
   end;
 end;
 
@@ -2275,7 +2351,7 @@ begin
         Continue;
 
     try
-      TFile.WriteAllText(Path, Text);
+      WriteAsciiFile(Path, Text);
       Inc(Written);
     except
       on E: Exception do
@@ -2454,10 +2530,20 @@ end;
 
 
 procedure TfrmMain.mnuAboutClick(Sender: TObject);
+var
+  AntimonyVersion: string;
 begin
   frmAbout := TfrmAbout.Create(nil);
   frmAbout.lblRoadRunner.Text := 'Using libroadRunner version: ' + TRoadRunner.getVersionStr();
   frmAbout.lbllibSBML.Text := TRoadrunner.getlibSBMLVersion();
+  { libantimony has no instance: it is a C library with one global state,
+    loaded once in FormCreate, and the bindings expose it as plain unit
+    functions. Qualified because TRoadRunner has a getVersionStr too.
+    Returns '' from a build that does not export it (pre-3.2). }
+  AntimonyVersion := uAntimonyAPI.getVersionStr;
+  if AntimonyVersion = '' then
+    AntimonyVersion := 'unknown';
+  frmAbout.lblibAntimony.Text := 'Using libantimony version: ' + AntimonyVersion;
   frmAbout.lbSkia.Text := 'Using skia: ' + SkVersion + ', Milestone: ' + SkVersion;
   frmAbout.lblWho.Text := 'Developed at the Sauro Lab, University of Washington, Seattle';
   frmAbout.lbVersion.Text := 'Iridium version: ' + VERSION;
@@ -2479,7 +2565,7 @@ begin
   end;
 
   if SaveSBMLDialog.Execute then
-    TFile.WriteAllText(SaveSBMLDialog.FileName, Sbml);
+    WriteAsciiFile(SaveSBMLDialog.FileName, AsciiXml(Sbml));
 end;
 
 procedure TfrmMain.mnuGeneralHelpClick(Sender: TObject);
@@ -3023,7 +3109,7 @@ procedure TfrmMain.edtXMaxExit(Sender: TObject);
 var
   Value: Double;
 begin
-  if not TryStrToFloat(edtXMax.Text.Trim, Value) then
+  if not TryStrToFloat(edtXMax.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Number not entered correctly');
      edtXMax.SetFocus;
@@ -3046,7 +3132,7 @@ procedure TfrmMain.edtXMinExit(Sender: TObject);
 var
   Value: Double;
 begin
-  if not TryStrToFloat(edtXMin.Text.Trim, Value) then
+  if not TryStrToFloat(edtXMin.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Number not entered correctly');
      edtXMin.SetFocus;
@@ -3069,7 +3155,7 @@ procedure TfrmMain.edtYMaxExit(Sender: TObject);
 var
   Value: Double;
 begin
-  if not TryStrToFloat(edtYMax.Text.Trim, Value) then
+  if not TryStrToFloat(edtYMax.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Number not entered correctly');
      edtYMax.SetFocus;
@@ -3091,7 +3177,7 @@ procedure TfrmMain.edtYMinExit(Sender: TObject);
 var
   Value: Double;
 begin
-  if not TryStrToFloat(edtYMin.Text.Trim, Value) then
+  if not TryStrToFloat(edtYMin.Text.Trim, Value, TFormatSettings.Invariant) then
      begin
      showmessage ('Number not entered correctly');
      edtYMin.SetFocus;
@@ -3269,7 +3355,7 @@ begin
 
   { Blank the simulation display on a mode switch — its results must be
     regenerated by the incoming panel. }
-  Plot.ClearSeriesKind(skSimulation);
+  ClearComputedSeries;
 
   { Bring in the incoming panel's own loaded data (and dropdown), replacing the
     outgoing panel's, which CapturePanelDataState stored above. }
@@ -3405,9 +3491,14 @@ begin
   ShowAnalysisFrame(FFrameParameterScan);
 end;
 
+{ The two toolbar buttons are the deterministic/stochastic switch — the panel
+  itself has no control for it. So this one does not merely show the panel, it
+  puts it back into deterministic mode; otherwise a user who had gone
+  stochastic could reach the time-course panel with no way back. }
 procedure TfrmMain.btnTimeCourse1Click(Sender: TObject);
 begin
   ShowAnalysisFrame(FFrameTimeCourse);
+  FFrameTimeCourse.SetStochastic(False);
 end;
 
 procedure TfrmMain.btnAntimonyHelpClick(Sender: TObject);
@@ -3437,17 +3528,14 @@ begin
     page that stays inverted after a button press looks like something went
     wrong. }
   if FRateLawReport = '' then Exit;
-  ReportViewer.SelectAll;
-  ReportViewer.CopySelection;
-  ReportViewer.ClearSelection;
+  CopyAsciiToClipboard(FRateLawReport);
 end;
 
 procedure TfrmMain.btnCopyToClipBoardClick(Sender: TObject);
 begin
   { This button sits inside tbTextView and so is only ever visible with the
     memo. The report panel has its own -- btnCopyReport. }
-  moTextView.SelectAll;
-  moTextView.CopyToClipboard;
+  CopyAsciiToClipboard(moTextView.Text);
 end;
 
 
@@ -3671,10 +3759,27 @@ begin
     ReportViewer.ApplyTheme(rtLight);
 end;
 
+{ The plot component writes its CSV in the platform default encoding, and it
+  is shared with other applications, so it is not changed here: export to a
+  temporary file, read it back in the same encoding, and write it as ASCII. }
+procedure ExportPlotCSVAscii(APlot: TSkPlotPaintBox; const APath: string);
+var
+  Tmp: string;
+begin
+  Tmp := TPath.GetTempFileName;
+  try
+    APlot.ExportCSV(Tmp);
+    WriteAsciiFile(APath, TFile.ReadAllText(Tmp, TEncoding.Default));
+  finally
+    if TFile.Exists(Tmp) then
+      TFile.Delete(Tmp);
+  end;
+end;
+
 procedure TfrmMain.btnExportCSVClick(Sender: TObject);
 begin
   if SaveCSVDialog.Execute then
-     Plot.ExportCSV(SaveCSVDialog.FileName);
+    ExportPlotCSVAscii(Plot, SaveCSVDialog.FileName);
 end;
 
 procedure TfrmMain.btnGeneratePythonClick(Sender: TObject);
@@ -3685,7 +3790,7 @@ begin
  if Supports(FActiveFrame, IPythonScriptExporter, Exporter) then
   begin
     Script := Exporter.GetPythonScript(moAntimony.GetText);
-    CopyTextToTextWindow (Script);
+    CopyTextToTextWindow (AsciiOnly(Script));
     { copy to clipboard / open save dialog / show in a memo / whatever }
   end
   else
@@ -4061,6 +4166,17 @@ begin
   ShowAnalysisFrame(FFrameSteadyState);
 end;
 
+{ Stochastic simulation is a MODE of the time-course panel, not a panel of
+  its own — the metadata format models it as '@simulate solver: gillespie',
+  the same task kind, and everything except the run itself is shared. So this
+  button is a shortcut to that panel with the mode set, not a fourth
+  destination. See specification_stochastic_simulation.md. }
+procedure TfrmMain.btnStochasticClick(Sender: TObject);
+begin
+  ShowAnalysisFrame(FFrameTimeCourse);
+  FFrameTimeCourse.SetStochastic(True);
+end;
+
 procedure TfrmMain.cboExampleModelsChange(Sender: TObject);
 var Model : TBuiltInModel;
 begin
@@ -4112,8 +4228,8 @@ begin
      Plot.AutoXScaling := False;
      edtXMin.Enabled := True; edtXmax.Enabled := True;
      lblXMin.Enabled := True; lblXMax.Enabled := True;
-     Plot.AxisLimits.MinX := strtofloat (edtXMin.Text);
-     Plot.AxisLimits.MaxX := strtofloat (edtXMax.Text);
+     Plot.AxisLimits.MinX := StrToFloat(edtXMin.Text, TFormatSettings.Invariant);
+     Plot.AxisLimits.MaxX := StrToFloat(edtXMax.Text, TFormatSettings.Invariant);
      end;
 
   Plot.Redraw;
@@ -4134,8 +4250,8 @@ begin
      Plot.AutoYScaling := False;
      edtYMin.Enabled := True;  edtYmax.Enabled := True;
      lblYMin.Enabled := True; lblYMax.Enabled := True;
-     Plot.AxisLimits.MinY := strtofloat (edtYMin.Text);
-     Plot.AxisLimits.MaxY := strtofloat (edtYMax.Text);
+     Plot.AxisLimits.MinY := StrToFloat(edtYMin.Text, TFormatSettings.Invariant);
+     Plot.AxisLimits.MaxY := StrToFloat(edtYMax.Text, TFormatSettings.Invariant);
      end;
 
   Plot.Redraw;
@@ -4270,11 +4386,7 @@ var
       First time we see a name it takes the next palette colour and keeps it;
       thereafter it is reused, so toggling other observables never recolours
       this one. }
-    if not FSimColorByName.TryGetValue(Name, C) then
-    begin
-      C := TColorManager.NextColor;
-      FSimColorByName.Add(Name, C);
-    end;
+    C := PlotColorForName(Name);
 
     Series := TPlotSeries.Create(Name, claBlue);
     Series.YLabel        := Name;
@@ -4288,7 +4400,7 @@ var
 
 begin
   { Remove any previous simulation series. }
-  Plot.ClearSeriesKind(skSimulation);
+  ClearComputedSeries;
 
   NumRows := AData.r;
 
@@ -4318,9 +4430,65 @@ begin
   Plot.XAxisTitle.Text := ATitle;
 end;
 
-procedure TfrmMain.PlotClearSimulationSeries;
+function TfrmMain.PlotColorForName(const AName: string): TAlphaColor;
+begin
+  if not FSimColorByName.TryGetValue(AName, Result) then
+  begin
+    Result := TColorManager.NextColor;
+    FSimColorByName.Add(AName, Result);
+  end;
+end;
+
+procedure TfrmMain.PlotStyleEnsembleGroups(AAlpha: Byte; AWidth: Single);
+var
+  I:      Integer;
+  S:      TPlotSeries;
+  Listed: TStringList;
+begin
+  Listed := TStringList.Create;
+  try
+    { Case-sensitive: '[a]' and '[A]' are two different species, so folding
+      case would give one of them no legend entry at all. }
+    Listed.CaseSensitive := True;
+    Listed.Sorted        := True;
+    Listed.Duplicates    := dupIgnore;
+
+    for I := 0 to Plot.Series.Count - 1 do
+    begin
+      S := Plot.Series[I];
+      if S.SeriesKind <> skEnsemble then Continue;
+
+      { Only the alpha channel — the hue is whatever the restored styling
+        says, which is how a colour the user picked in the plot editor
+        survives a re-run. }
+      S.LineColor := TAlphaColor((S.LineColor and $00FFFFFF) or
+                                 (Cardinal(AAlpha) shl 24));
+      S.LineWidth := AWidth;
+
+      { One legend row per observable. Every trajectory of a species carries
+        the same name — they are repeated samples of one thing, not a hundred
+        different things — so listing them all produces a hundred identical
+        rows and pushes everything else off the legend. The curves are still
+        drawn; they are just not named individually. }
+      S.ShowInLegend := Listed.IndexOf(S.Name) < 0;
+      if S.ShowInLegend then
+        Listed.Add(S.Name);
+    end;
+  finally
+    Listed.Free;
+  end;
+  Plot.Redraw;
+end;
+
+procedure TfrmMain.ClearComputedSeries;
 begin
   Plot.ClearSeriesKind(skSimulation);
+  Plot.ClearSeriesKind(skEnsemble);
+end;
+
+procedure TfrmMain.PlotClearSimulationSeries;
+begin
+  ClearComputedSeries;
 end;
 
 procedure TfrmMain.PlotAddSeries(ASeries: TObject);
